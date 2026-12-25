@@ -1446,3 +1446,15 @@ a {
     width: 100%;
   }
 }
+
+.account-btn {
+  width: 38px;
+  padding: 0;
+  flex-shrink: 0;
+}
+
+@media (max-width: 640px) {
+  .account-btn {
+    width: 35px;
+  }
+}
