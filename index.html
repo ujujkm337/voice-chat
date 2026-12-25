@@ -91,10 +91,19 @@
             <label class="field">
               <span>Провайдер</span>
               <select id="ttsProvider">
+                <option value="local">Локально на смартфоне (Web Speech API)</option>
                 <option value="elevenlabs">ElevenLabs</option>
                 <option value="fish">Fish Audio</option>
                 <option value="custom">Кастомный OpenAI-совместимый</option>
               </select>
+            </label>
+
+            <label class="field" id="localVoiceField">
+              <span>Голос устройства <small>Web Speech API</small></span>
+              <select id="localVoice">
+                <option value="">Автоматически (ru-RU)</option>
+              </select>
+              <em id="localVoiceHint">Используются голоса, установленные в системе смартфона.</em>
             </label>
 
             <label class="field" id="ttsEndpointField">
@@ -110,7 +119,7 @@
               <em>Полный адрес или база: при необходимости добавится <code>/audio/speech</code>.</em>
             </label>
 
-            <label class="field">
+            <label class="field" id="ttsKeyField">
               <span>API-ключ TTS</span>
               <div class="secret-wrap">
                 <input
@@ -124,7 +133,7 @@
               </div>
             </label>
 
-            <label class="field">
+            <label class="field" id="ttsVoiceField">
               <span>Voice ID</span>
               <input
                 id="ttsVoiceId"

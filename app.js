@@ -9,11 +9,12 @@
     llmApiKey: '',
     llmModel: '',
     systemPrompt: '',
-    ttsProvider: 'elevenlabs',
+    ttsProvider: 'local',
     ttsEndpoint: '',
     ttsApiKey: '',
     ttsVoiceId: '',
     ttsModel: '',
+    localVoiceURI: '',
     autoSpeak: true,
   }
 
@@ -37,7 +38,13 @@
     ttsApiKey: $('ttsApiKey'),
     ttsVoiceId: $('ttsVoiceId'),
     ttsModel: $('ttsModel'),
+    ttsModelField: $('ttsModelField'),
     voiceHint: $('voice-hint'),
+    localVoiceField: $('localVoiceField'),
+    localVoice: $('localVoice'),
+    localVoiceHint: $('localVoiceHint'),
+    ttsKeyField: $('ttsKeyField'),
+    ttsVoiceField: $('ttsVoiceField'),
     autoSpeak: $('autoSpeak'),
     clearChat: $('clear-chat'),
     chat: $('chat'),
@@ -183,11 +190,13 @@
     els.llmApiKey.value = s.llmApiKey || ''
     els.llmModel.value = s.llmModel || ''
     els.systemPrompt.value = s.systemPrompt || ''
-    els.ttsProvider.value = s.ttsProvider || 'elevenlabs'
+    els.ttsProvider.value = s.ttsProvider || 'local'
     els.ttsEndpoint.value = s.ttsEndpoint || ''
     els.ttsApiKey.value = s.ttsApiKey || ''
     els.ttsVoiceId.value = s.ttsVoiceId || ''
     els.ttsModel.value = s.ttsModel || ''
+    populateLocalVoices()
+    els.localVoice.value = s.localVoiceURI || ''
     els.autoSpeak.checked = Boolean(s.autoSpeak)
     updateProviderFields()
   }
@@ -203,6 +212,7 @@
       ttsApiKey: els.ttsApiKey.value.trim(),
       ttsVoiceId: els.ttsVoiceId.value.trim(),
       ttsModel: els.ttsModel.value.trim(),
+      localVoiceURI: els.localVoice.value,
       autoSpeak: els.autoSpeak.checked,
     }
     saveSettings()
@@ -224,9 +234,51 @@
     markSaved()
   }
 
+  function populateLocalVoices() {
+    const synth = window.speechSynthesis
+    if (!synth) {
+      els.localVoice.disabled = true
+      els.localVoiceHint.textContent = 'Web Speech API (speechSynthesis) не поддерживается этим браузером.'
+      return
+    }
+    const voices = synth.getVoices()
+    const select = els.localVoice
+    const current = state.settings.localVoiceURI || select.value || ''
+    select.textContent = ''
+    const auto = document.createElement('option')
+    auto.value = ''
+    auto.textContent = 'Автоматически (ru-RU)'
+    select.appendChild(auto)
+
+    const sorted = voices.slice().sort((a, b) => {
+      const aRu = /^ru([-_]|$)/i.test(a.lang) ? 0 : 1
+      const bRu = /^ru([-_]|$)/i.test(b.lang) ? 0 : 1
+      if (aRu !== bRu) return aRu - bRu
+      return a.name.localeCompare(b.name)
+    })
+    sorted.forEach((voice) => {
+      const opt = document.createElement('option')
+      opt.value = voice.voiceURI
+      opt.textContent = `${voice.name} — ${voice.lang}${voice.localService ? ' · локальный' : ''}`
+      select.appendChild(opt)
+    })
+    const exists = Array.from(select.options).some((o) => o.value === current)
+    select.value = exists ? current : ''
+    if (voices.length > 0) {
+      els.localVoiceHint.textContent = `Найдено голосов: ${voices.length}. Русский голос выбирается автоматически, если не выбран вручную.`
+    } else {
+      els.localVoiceHint.textContent = 'Голоса ещё загружаются. Если список пуст — используется системный голос ru-RU.'
+    }
+  }
+
   function updateProviderFields() {
     const provider = els.ttsProvider.value
+    const isLocal = provider === 'local'
     els.ttsEndpointField.classList.toggle('hidden', provider !== 'custom')
+    els.localVoiceField.classList.toggle('hidden', !isLocal)
+    els.ttsKeyField.classList.toggle('hidden', isLocal)
+    els.ttsVoiceField.classList.toggle('hidden', isLocal)
+    els.ttsModelField.classList.toggle('hidden', isLocal)
 
     if (provider === 'elevenlabs') {
       els.voiceHint.textContent = 'Голос из библиотеки ElevenLabs (voice_id).'
@@ -234,7 +286,7 @@
     } else if (provider === 'fish') {
       els.voiceHint.textContent = 'reference_id голоса из Fish Audio.'
       els.ttsModel.placeholder = 'speech-1.5 (необязательно)'
-    } else {
+    } else if (provider === 'custom') {
       els.voiceHint.textContent = 'Голос, который принимает ваш TTS endpoint (поле voice).'
       els.ttsModel.placeholder = 'tts-1'
     }
@@ -632,6 +684,12 @@
   function validateTtsSettings() {
     const s = state.settings
     const provider = s.ttsProvider
+    if (provider === 'local') {
+      if (!('speechSynthesis' in window)) {
+        throw new AppError('Локальная озвучка не поддерживается этим браузером (нет Web Speech API speechSynthesis).', { kind: 'tts' })
+      }
+      return
+    }
     if (!s.ttsVoiceId.trim()) {
       throw new AppError('Не указан Voice ID для TTS. Открой настройки и заполни поле Voice ID.', { kind: 'config' })
     }
@@ -763,8 +821,73 @@
     els.audio.pause()
     els.audio.onended = null
     els.audio.onerror = null
+    if ('speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel()
+      } catch {
+        // ignore
+      }
+    }
     state.playingId = null
     updateReplayButtons()
+  }
+
+  function speakLocal(text, id) {
+    return new Promise((resolve, reject) => {
+      const synth = window.speechSynthesis
+      if (!synth) {
+        reject(new AppError('Локальная озвучка не поддерживается этим браузером (нет speechSynthesis).', { kind: 'tts' }))
+        return
+      }
+      stopAudio()
+      const utterance = new SpeechSynthesisUtterance(text)
+      const voices = synth.getVoices()
+      const savedVoiceURI = state.settings.localVoiceURI
+      let voice = null
+      if (savedVoiceURI) {
+        voice = voices.find((v) => v.voiceURI === savedVoiceURI) || null
+      }
+      if (!voice) {
+        voice = voices.find((v) => /^ru([-_]|$)/i.test(v.lang)) || null
+      }
+      if (voice) {
+        utterance.voice = voice
+        utterance.lang = voice.lang
+      } else {
+        utterance.lang = 'ru-RU'
+      }
+      utterance.rate = 1
+      utterance.pitch = 1
+
+      state.playingId = id
+      updateReplayButtons()
+
+      utterance.onend = () => {
+        if (state.playingId === id) {
+          state.playingId = null
+          updateReplayButtons()
+        }
+        resolve()
+      }
+      utterance.onerror = (event) => {
+        if (state.playingId === id) {
+          state.playingId = null
+          updateReplayButtons()
+        }
+        const code = event && event.error
+        if (code === 'canceled' || code === 'interrupted') {
+          resolve()
+          return
+        }
+        reject(
+          new AppError(
+            `Локальная озвучка не сработала (${code || 'ошибка'}). Проверь, что в системе смартфона установлен русский голос синтеза речи.`,
+            { kind: 'tts' }
+          )
+        )
+      }
+      synth.speak(utterance)
+    })
   }
 
   async function playAudioForMessage(id, blobUrl) {
@@ -799,6 +922,11 @@
   async function speakMessage(id) {
     const msg = state.messages.find((m) => m.id === id && m.role === 'assistant')
     if (!msg) return
+
+    if (state.settings.ttsProvider === 'local') {
+      await speakLocal(msg.content, id)
+      return
+    }
 
     if (state.audioCache.has(id)) {
       await playAudioForMessage(id, state.audioCache.get(id))
@@ -998,6 +1126,9 @@
 
   /* ---------------------------- Init ---------------------------- */
 
+  if ('speechSynthesis' in window) {
+    window.speechSynthesis.onvoiceschanged = () => populateLocalVoices()
+  }
   fillForm()
   initSpeechRecognition()
   renderMessages()
