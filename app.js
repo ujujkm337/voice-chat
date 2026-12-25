@@ -999,12 +999,12 @@
 
   function artifactTypeLabel(type) {
     const map = {
-      docx: 'Word',
-      doc: 'Word',
-      xlsx: 'Таблица Excel',
-      xls: 'Таблица Excel',
-      pptx: 'Презентация',
-      ppt: 'Презентация',
+      docx: 'Word (DOCX)',
+      doc: 'Word (DOCX)',
+      xlsx: 'Excel (XLSX)',
+      xls: 'Excel (XLSX)',
+      pptx: 'PowerPoint (PPTX)',
+      ppt: 'PowerPoint (PPTX)',
       txt: 'Текстовый файл',
       md: 'Markdown',
       csv: 'CSV-таблица',
@@ -1134,17 +1134,31 @@
         )
       }
     })
-    const out = await pptx.write({ outputType: 'blob' })
-    if (out instanceof Blob) return out
+    const pptxMime = 'application/vnd.openxmlformats-officedocument.presentationml.presentation'
+    let out
+    try {
+      out = await pptx.write({ outputType: 'arraybuffer' })
+    } catch {
+      out = await pptx.write({ outputType: 'blob' })
+    }
     if (out instanceof ArrayBuffer) {
-      return new Blob([out], { type: 'application/vnd.openxmlformats-officedocument.presentationml.presentation' })
+      return new Blob([out], { type: pptxMime })
+    }
+    if (out && out.buffer instanceof ArrayBuffer) {
+      return new Blob([out.buffer], { type: pptxMime })
+    }
+    if (out instanceof Blob) {
+      return new Blob([out], { type: pptxMime })
     }
     throw new Error('Не удалось собрать презентацию.')
   }
 
   async function downloadArtifact(artifact) {
     const type = String(artifact.type || 'txt').toLowerCase()
-    const name = sanitizeFileName(artifact.name, type)
+    let name = sanitizeFileName(artifact.name, type)
+    if (type === 'pptx' && !/\.pptx$/i.test(name)) name = name.replace(/\.[a-z0-9]{1,6}$/i, '') + '.pptx'
+    if (type === 'docx' && !/\.docx$/i.test(name)) name = name.replace(/\.[a-z0-9]{1,6}$/i, '') + '.docx'
+    if (type === 'xlsx' && !/\.xlsx$/i.test(name)) name = name.replace(/\.[a-z0-9]{1,6}$/i, '') + '.xlsx'
     if (type === 'docx' || type === 'doc') {
       const blob = await buildDocxBlob(artifact.content)
       writeFileBytes(
