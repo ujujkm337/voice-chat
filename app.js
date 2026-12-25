@@ -938,29 +938,62 @@
 
   function extractFileArtifacts(content) {
     const artifacts = []
-    const regex = /```file:([\w+-]+)[ \t]*\n([\s\S]*?)```/gi
-    const text = String(content || '').replace(regex, (full, rawType, body) => {
+    const regex = /```file[: ]?([\w+-]+)([^\n]*)\n([\s\S]*?)```/gi
+    const text = String(content || '').replace(regex, (full, rawType, extra, body) => {
       const type = String(rawType || 'txt').toLowerCase()
       let rest = body.replace(/^\r?\n/, '')
       let name = ''
-      const firstLineMatch = rest.match(/^\s*filename\s*:\s*(.+)\s*(?:\r?\n|$)/i)
-      if (firstLineMatch) {
-        name = firstLineMatch[1].trim().replace(/^["']|["']$/g, '')
-        rest = rest.slice(firstLineMatch[0].length)
+      const extraName = String(extra || '').match(/filename\s*[:=]\s*["']?([^"'\n]+)/i)
+      if (extraName) name = extraName[1].trim()
+      if (!name) {
+        const firstLineMatch = rest.match(/^\s*filename\s*[:=]\s*(.+)\s*(?:\r?\n|$)/i)
+        if (firstLineMatch) {
+          name = firstLineMatch[1].trim().replace(/^["']|["']$/g, '')
+          rest = rest.slice(firstLineMatch[0].length)
+        }
       }
       if (/^\s*---\s*(?:\r?\n|$)/.test(rest)) {
         rest = rest.replace(/^\s*---\s*(?:\r?\n|$)/, '')
       }
-      const fileContent = rest.replace(/\s+$/, '')
-      const finalName = sanitizeFileName(name, type)
       artifacts.push({
         id: makeId(),
-        name: finalName,
+        name: sanitizeFileName(name, type),
         type,
-        content: fileContent,
+        content: rest.replace(/\s+$/, ''),
       })
       return ''
     })
+    return { text: text.trim(), artifacts }
+  }
+
+  function extractFallbackFileArtifacts(content, userText) {
+    const wantsFile = /(файл|документ|тхт|txt|word|ворлд|docx|excel|эксель|таблиц|xlsx|презентац|pptx|скачать|сохрани)/i.test(
+      userText || ''
+    )
+    if (!wantsFile) return { text: String(content || ''), artifacts: [] }
+    const artifacts = []
+    const regex = /```(docx|doc|xlsx|xls|pptx|ppt|txt|md|csv|json|html)\s*\n([\s\S]*?)```/gi
+    let any = false
+    const text = String(content || '').replace(regex, (full, rawType, body) => {
+      any = true
+      const type = rawType.toLowerCase()
+      let rest = body.replace(/^\r?\n/, '')
+      let name = ''
+      const fn = rest.match(/^\s*filename\s*[:=]\s*(.+)\s*(?:\r?\n|$)/i)
+      if (fn) {
+        name = fn[1].trim().replace(/^["']|["']$/g, '')
+        rest = rest.slice(fn[0].length)
+      }
+      if (/^\s*---\s*(?:\r?\n|$)/.test(rest)) rest = rest.replace(/^\s*---\s*(?:\r?\n|$)/, '')
+      artifacts.push({
+        id: makeId(),
+        name: sanitizeFileName(name, type),
+        type,
+        content: rest.replace(/\s+$/, ''),
+      })
+      return ''
+    })
+    if (!any) return { text: String(content || ''), artifacts: [] }
     return { text: text.trim(), artifacts }
   }
 
@@ -1197,15 +1230,26 @@
     els.messages.textContent = ''
     const messages = currentMessages()
 
+    let lastUserText = ''
     messages.forEach((msg) => {
       const isStreaming = state.streamingMessageId === msg.id
       const rawContent = msg.content || ''
       let displayContent = rawContent
       let artifacts = []
-      if (msg.role === 'assistant' && !isStreaming && rawContent.includes('```file:')) {
-        const parsed = extractFileArtifacts(rawContent)
-        displayContent = parsed.text
-        artifacts = parsed.artifacts
+      if (msg.role === 'user') {
+        lastUserText = rawContent
+      } else if (!isStreaming) {
+        if (/```file[: ]?/i.test(rawContent)) {
+          const parsed = extractFileArtifacts(rawContent)
+          displayContent = parsed.text
+          artifacts = parsed.artifacts
+        } else if (rawContent.includes('```')) {
+          const fallback = extractFallbackFileArtifacts(rawContent, lastUserText)
+          if (fallback.artifacts.length > 0) {
+            displayContent = fallback.text
+            artifacts = fallback.artifacts
+          }
+        }
       }
       const wrap = document.createElement('div')
       wrap.className = `msg ${msg.role}${isStreaming ? ' streaming' : ''}`
