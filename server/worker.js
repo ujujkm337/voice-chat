@@ -239,14 +239,42 @@ function extractRssTag(block, tag) {
   return decodeEntities(m[1].replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1').trim());
 }
 
+const SEARCH_STOP_WORDS = new Set([
+  'вот','в','во','на','по','про','о','об','а','и','но','или','это','этот','эта','эти','этое','такое','такой','такая','его','ее','её','их',
+  'в','инете','интернете','сети','глянь','глянь-ка','посмотри','проверь','найди','поищи','загугли','можешь','пожалуйста','мне','скажи',
+  'расскажи','объясни','ответь','кратко','одним','словом','прямо','сейчас','что','кто','где','когда','как','сколько','какой','какая',
+  'какие','какое','за','такое','пожалуйста','дай','покажи','подскажи','может','ли','у','тебя','есть','информация','поиск'
+]);
+
 function cleanSearchQuery(text) {
-  const cleaned = String(text || '')
-    .replace(/^(кто|что|где|когда|как|сколько|какой|какая|какие|какое|расскажи|скажи|ответь|найди|поищи|объясни)\s+/i, '')
-    .replace(/\b(ответь|кратко|пожалуйста|прямо сейчас|одним словом)\b/gi, '')
-    .replace(/[?!]+/g, '')
-    .replace(/\s+/g, ' ')
-    .trim();
-  return (cleaned || String(text || '').trim()).slice(0, 180);
+  const words = String(text || '')
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/[^\p{L}\p{N}_-]+/gu, ' ')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  const filtered = words.filter((w) => !SEARCH_STOP_WORDS.has(w.toLowerCase()));
+  return filtered.join(' ').trim().slice(0, 180);
+}
+
+function buildSearchQuery(lastUserText, prevAssistantText) {
+  const raw = String(lastUserText || '').trim();
+  let q = cleanSearchQuery(raw);
+  const looksDeictic =
+    /(это|этот|эта|эти|такое|его|её|ее|их|вот это)/i.test(raw) || q.split(/\s+/).filter(Boolean).length <= 2;
+  if ((looksDeictic || !q) && prevAssistantText) {
+    const prev = String(prevAssistantText)
+      .replace(/```[\s\S]*?```/g, ' ')
+      .replace(/[^\p{L}\p{N}_-]+/gu, ' ')
+      .trim();
+    const words = prev
+      .split(/\s+/)
+      .filter((w) => w.length > 2 && !SEARCH_STOP_WORDS.has(w.toLowerCase()))
+      .slice(0, 14)
+      .join(' ');
+    if (words) q = `${q} ${words}`.trim();
+  }
+  return (q || raw).slice(0, 220);
 }
 
 function extractBingNewsRealUrl(link) {
@@ -338,11 +366,43 @@ async function fetchWikipedia(query) {
   }
 }
 
+async function fetchSearxng(query) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15000);
+  try {
+    const url = `https://searxng.world/search?q=${encodeURIComponent(query)}&format=json&language=ru-RU`;
+    const resp = await fetch(url, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (compatible; 703070-voice-chat/1.0; +https://ai.703070.xyz)',
+        Accept: 'application/json',
+      },
+      signal: controller.signal,
+    });
+    if (!resp.ok) return [];
+    const data = await resp.json();
+    const results = Array.isArray(data && data.results) ? data.results : [];
+    return results
+      .map((item) => ({
+        title: stripHtml(item.title || ''),
+        url: typeof item.url === 'string' ? item.url : '',
+        snippet: stripHtml(item.content || '').slice(0, 520),
+      }))
+      .filter((item) => item.title && /^https?:\/\//i.test(item.url))
+      .slice(0, 6);
+  } catch {
+    return [];
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function searchWeb(query) {
-  const [newsResult, wikiResult] = await Promise.allSettled([
+  const [searxResult, newsResult, wikiResult] = await Promise.allSettled([
+    fetchSearxng(query),
     fetchBingNewsRss(query),
     fetchWikipedia(query),
   ]);
+  const searx = searxResult.status === 'fulfilled' ? searxResult.value : [];
   const news = newsResult.status === 'fulfilled' ? newsResult.value : [];
   const wiki = wikiResult.status === 'fulfilled' ? wikiResult.value : [];
   const merged = [];
@@ -352,12 +412,13 @@ async function searchWeb(query) {
     seen.add(item.url);
     merged.push(item);
   };
+  searx.forEach(push);
   const maxLen = Math.max(news.length, wiki.length);
-  for (let i = 0; i < maxLen && merged.length < 5; i += 1) {
+  for (let i = 0; i < maxLen && merged.length < 6; i += 1) {
     if (news[i]) push(news[i]);
     if (wiki[i]) push(wiki[i]);
   }
-  return merged.slice(0, 5);
+  return merged.slice(0, 6);
 }
 
 async function handleChat(request, env) {
@@ -415,12 +476,22 @@ async function handleChat(request, env) {
   const webSearch = Boolean(body.webSearch);
 
   let lastUserText = '';
-  for (const m of messages) {
-    if (m.role === 'user' && m.content.trim()) lastUserText = m.content.trim();
+  let prevAssistantText = '';
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    if (messages[i].role === 'user' && messages[i].content.trim()) {
+      lastUserText = messages[i].content.trim();
+      for (let j = i - 1; j >= 0; j -= 1) {
+        if (messages[j].role === 'assistant' && messages[j].content.trim()) {
+          prevAssistantText = messages[j].content.trim();
+          break;
+        }
+      }
+      break;
+    }
   }
 
   let sources = [];
-  const searchQuery = cleanSearchQuery(lastUserText);
+  const searchQuery = buildSearchQuery(lastUserText, prevAssistantText);
   if (webSearch && lastUserText) {
     try {
       sources = await searchWeb(searchQuery);
@@ -497,11 +568,15 @@ async function handleChat(request, env) {
         .map((item, i) => `[${i + 1}] ${item.title}\nURL: ${item.url}\n${item.snippet}`)
         .join('\n\n');
       systemText +=
-        `\n\nРезультаты поиска в интернете по запросу «${searchQuery}»:\n${context}\n\n` +
-        'Используй эти результаты как актуальные данные, если они относятся к вопросу. Можешь ссылаться на источники по номерам [1], [2] и т.д. Если результатов недостаточно, честно скажи об этом.';
+        `\n\nУ ТЕБЯ ЕСТЬ ДОСТУП К ИНТЕРНЕТУ через встроенный поиск сайта. Никогда не говори, что не можешь выходить в интернет или не имеешь доступа к сети — это не так.\n` +
+        `Результаты поиска в интернете по запросу «${searchQuery}»:\n${context}\n\n` +
+        'Используй эти результаты как актуальные данные, если они относятся к вопросу. Можешь ссылаться на источники по номерам [1], [2] и т.д. Если результатов недостаточно, скажи, что именно нашлось, и дай полезный ответ.';
     } else {
+      const manualUrl = `https://www.bing.com/search?q=${encodeURIComponent(searchQuery)}`;
       systemText +=
-        '\n\nПоиск в интернете не дал результатов. Не выдумывай свежие факты — ответь на основе своих знаний и предупреди, что данные могут быть неактуальны.';
+        `\n\nПоиск в интернете был выполнен по запросу «${searchQuery}», но не дал результатов. ` +
+        'Никогда не говори, что у тебя нет доступа к интернету — доступ есть. Скажи, что поиск по этому запросу ничего не нашёл, и предложи открыть результаты вручную: ' +
+        manualUrl;
     }
   }
 
