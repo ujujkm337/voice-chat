@@ -33,7 +33,7 @@ server/worker.js — бэкенд Cloudflare Worker (регистрация, в�
 1. Открой сайт и заполни настройки слева.
 2. **ИИ:** модель `gemini-3.1-flash-lite` уже настроена на сервере, ничего вводить не нужно. Можно поменять только System Prompt.
 3. **Озвучка:** локальная (Web Speech API), выбери голос устройства при желании. Автоозвучка выключена по умолчанию — включи «Автоозвучку» в шапке, если нужно.
-4. Пиши текстом или нажми микрофон. Пока ИИ отвечает, кнопка отправки превращается в «Стоп» — ответ можно остановить. Кнопка «Повторить» есть у каждого ответа ИИ.
+4. Пиши текстом или нажми микрофон. Ответ ИИ появляется в реальном времени по мере генерации (SSE-стриминг через Worker). Пока ИИ отвечает, кнопка отправки превращается в «Стоп» — ответ можно остановить. Кнопка «Повторить» есть у каждого ответа ИИ.
 
 ## Деплой на GitHub Pages
 
@@ -60,7 +60,7 @@ server/worker.js — бэкенд Cloudflare Worker (регистрация, в�
 
 - Worker: `https://voice-chat-api` (аккаунт Cloudflare), маршрут `api.703070.xyz/*`
 - KV namespace binding `KV` (`voice-chat-kv`): пользователи, сессии, состояние чатов/настроек
-- Эндпоинты: `POST /api/chat` (Gemini), `POST /api/register`, `POST /api/login`, `POST /api/logout`, `GET /api/me`, `GET/PUT /api/state`, `GET /api/health`
+- Эндпоинты: `POST /api/chat` (Gemini со стримингом SSE), `POST /api/register`, `POST /api/login`, `POST /api/logout`, `GET /api/me`, `GET/PUT /api/state`, `GET /api/health`
 - Секреты/переменные Worker: `GEMINI_API_KEY` (secret_text, ключ Gemini) и `GEMINI_MODEL` (plain_text, `gemini-3.1-flash-lite`); в `/api/chat` есть лимит 60 запросов/час на IP
 - Исходник Worker — `server/worker.js`. Для передеплоя нужен Cloudflare API-токен с правами Workers Scripts Edit и Workers KV Storage Edit.
 

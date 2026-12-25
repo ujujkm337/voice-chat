@@ -264,6 +264,8 @@ async function handleChat(request, env) {
   }
 
   const model = env.GEMINI_MODEL || 'gemini-3.1-flash-lite';
+  const upstreamBody = JSON.stringify({ model, messages, stream: true });
+
   let resp;
   try {
     resp = await fetch('https://generativelanguage.googleapis.com/v1beta/openai/chat/completions', {
@@ -272,21 +274,20 @@ async function handleChat(request, env) {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${env.GEMINI_API_KEY}`,
       },
-      body: JSON.stringify({ model, messages, stream: false }),
+      body: upstreamBody,
     });
   } catch (err) {
     return error('Не удалось связаться с Gemini API.', 502, request);
   }
 
-  let data = null;
-  try {
-    const rawText = await resp.text();
-    data = rawText ? JSON.parse(rawText) : null;
-  } catch {
-    data = null;
-  }
-
   if (!resp.ok) {
+    let data = null;
+    try {
+      const rawText = await resp.text();
+      data = rawText ? JSON.parse(rawText) : null;
+    } catch {
+      data = null;
+    }
     const detail = extractErrorMessage(data);
     if (resp.status === 401 || resp.status === 403) {
       return error(`Серверный ключ Gemini отклонён (${resp.status}).${detail ? ` ${detail}` : ''}`, 502, request);
@@ -297,6 +298,27 @@ async function handleChat(request, env) {
     return error(`Gemini API вернул ошибку ${resp.status}.${detail ? ` ${detail}` : ''}`, 502, request);
   }
 
+  const contentType = (resp.headers.get('content-type') || '').toLowerCase();
+  if (contentType.includes('text/event-stream') && resp.body) {
+    return new Response(resp.body, {
+      status: 200,
+      headers: {
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache, no-transform',
+        'X-Accel-Buffering': 'no',
+        ...corsHeaders(request),
+      },
+    });
+  }
+
+  // Fallback if upstream returned a normal JSON completion
+  let data = null;
+  try {
+    const rawText = await resp.text();
+    data = rawText ? JSON.parse(rawText) : null;
+  } catch {
+    data = null;
+  }
   const choice = data && data.choices && data.choices[0];
   let content = '';
   if (choice && choice.message) {
