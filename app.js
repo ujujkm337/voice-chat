@@ -5,6 +5,7 @@
   const SETTINGS_KEY = 'voicechat.settings.v1'
   const LOCAL_STATE_KEY = 'voicechat.state.v1'
   const AUTH_KEY = 'voicechat.auth.token'
+  const MODES_KEY = 'voicechat.modes.v1'
   const SETTINGS_VERSION = 3
 
   const DEFAULT_SETTINGS = {
@@ -77,6 +78,29 @@
     authSubmit: $('auth-submit'),
   }
 
+  function loadModes() {
+    try {
+      const raw = localStorage.getItem(MODES_KEY)
+      const parsed = raw ? JSON.parse(raw) : null
+      return { thinking: Boolean(parsed && parsed.thinking), webSearch: Boolean(parsed && parsed.webSearch) }
+    } catch {
+      return { thinking: false, webSearch: false }
+    }
+  }
+
+  function saveModes() {
+    try {
+      localStorage.setItem(
+        MODES_KEY,
+        JSON.stringify({ thinking: state.thinkingMode, webSearch: state.webSearchMode })
+      )
+    } catch {
+      // ignore
+    }
+  }
+
+  const savedModes = loadModes()
+
   const state = {
     settings: loadSettings(),
     conversations: [],
@@ -101,8 +125,8 @@
     currentLlmController: null,
     stopRequested: false,
     streamingMessageId: null,
-    thinkingMode: false,
-    webSearchMode: false,
+    thinkingMode: savedModes.thinking,
+    webSearchMode: savedModes.webSearch,
     pendingAttachments: [],
     addingFilesCount: 0,
     streamingConversationId: null,
@@ -1949,6 +1973,15 @@
     const text = els.input.value.trim()
     const attachments = state.pendingAttachments.slice()
     if (!text && attachments.length === 0) return
+    if (
+      text &&
+      !state.webSearchMode &&
+      /(в интернете|в инете|в сети|погугли|загугли|поищи в|найди в интернете|найди в сети|глянь в инете|посмотри в интернете)/i.test(text)
+    ) {
+      state.webSearchMode = true
+      setModeButton(els.searchToggle, true)
+      saveModes()
+    }
 
     const conv = ensureActiveConversation()
     const userMsg = {
@@ -2515,11 +2548,13 @@
   function toggleThinkingMode() {
     state.thinkingMode = !state.thinkingMode
     setModeButton(els.thinkingToggle, state.thinkingMode)
+    saveModes()
   }
 
   function toggleWebSearchMode() {
     state.webSearchMode = !state.webSearchMode
     setModeButton(els.searchToggle, state.webSearchMode)
+    saveModes()
   }
 
   function triggerFileInput(input) {
