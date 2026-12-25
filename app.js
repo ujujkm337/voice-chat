@@ -102,6 +102,8 @@
     thinkingMode: false,
     webSearchMode: false,
     pendingAttachments: [],
+    addingFilesCount: 0,
+    streamingConversationId: null,
   }
 
   class AppError extends Error {
@@ -850,7 +852,6 @@
   }
 
   function newChat() {
-    if (state.isSending) stopGeneration()
     const current = currentConversation()
     if (current && current.messages.length === 0) {
       closeSettingsOnMobile()
@@ -868,7 +869,6 @@
 
   function selectConversation(id) {
     if (!state.conversations.some((c) => c.id === id)) return
-    if (state.isSending) stopGeneration()
     if (state.playingId) stopAudio()
     state.activeId = id
     persistState()
@@ -879,7 +879,7 @@
   function deleteConversation(id) {
     const conv = state.conversations.find((c) => c.id === id)
     if (!conv) return
-    if (state.isSending && state.activeId === id) stopGeneration()
+    if (state.isSending && state.streamingConversationId === id) stopGeneration()
     if (conv.messages.length > 0 && !window.confirm(`Удалить чат «${conv.title}»?`)) return
     if (state.activeId === id) {
       stopAudio()
@@ -923,7 +923,7 @@
         summary.textContent = 'Размышления'
         const thinkingText = document.createElement('div')
         thinkingText.className = 'thinking-text'
-        thinkingText.textContent = msg.thinking
+        thinkingText.innerHTML = window.renderMarkdown(msg.thinking)
         details.appendChild(summary)
         details.appendChild(thinkingText)
         wrap.appendChild(details)
@@ -934,7 +934,11 @@
       if (hasContent || isStreaming || !hasAttachments) {
         const bubble = document.createElement('div')
         bubble.className = 'bubble'
-        bubble.textContent = msg.content || ''
+        if (msg.role === 'assistant') {
+          bubble.innerHTML = window.renderMarkdown(msg.content || '')
+        } else {
+          bubble.textContent = msg.content || ''
+        }
         wrap.appendChild(bubble)
       }
 
@@ -1033,7 +1037,9 @@
       els.messages.appendChild(wrap)
     })
 
-    if (state.isSending && !state.streamingMessageId) {
+    const activeConvId = currentConversation() ? currentConversation().id : null
+    const activeStreaming = state.isSending && state.streamingConversationId === activeConvId
+    if (activeStreaming && !state.streamingMessageId) {
       const typing = document.createElement('div')
       typing.className = 'msg assistant typing'
       typing.setAttribute('aria-label', 'ИИ печатает')
@@ -1048,7 +1054,7 @@
       els.messages.appendChild(typing)
     }
 
-    const empty = messages.length === 0 && !state.isSending
+    const empty = messages.length === 0 && !activeStreaming
     els.welcome.classList.toggle('hidden', !empty)
     els.chat.scrollTop = els.chat.scrollHeight
   }
@@ -1064,9 +1070,9 @@
     const node = els.messages.querySelector(`.msg[data-id="${id}"]`)
     if (!node) return
     const bubble = node.querySelector('.bubble')
-    if (bubble) bubble.textContent = msg.content || ''
+    if (bubble) bubble.innerHTML = window.renderMarkdown(msg.content || '')
     const thinking = node.querySelector('.thinking-text')
-    if (thinking) thinking.textContent = msg.thinking || ''
+    if (thinking) thinking.innerHTML = window.renderMarkdown(msg.thinking || '')
     els.chat.scrollTop = els.chat.scrollHeight
   }
 
@@ -1091,7 +1097,9 @@
     '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1.5" fill="currentColor"/></svg>'
 
   function updateSendState() {
-    if (state.isSending) {
+    const conv = currentConversation()
+    const activeStreaming = state.isSending && state.streamingConversationId === (conv ? conv.id : null)
+    if (activeStreaming) {
       els.sendBtn.disabled = false
       els.sendBtn.classList.add('stop')
       els.sendBtn.setAttribute('aria-label', 'Остановить ответ')
@@ -1099,12 +1107,18 @@
       els.sendBtn.innerHTML = STOP_ICON
       return
     }
+    const uploading = state.addingFilesCount > 0
+    const hasText = els.input.value.trim().length > 0
+    const hasFiles = state.pendingAttachments.length > 0
     els.sendBtn.classList.remove('stop')
     els.sendBtn.setAttribute('aria-label', 'Отправить')
-    els.sendBtn.title = 'Отправить'
-    els.sendBtn.disabled =
-      els.input.value.trim().length === 0 && state.pendingAttachments.length === 0
     els.sendBtn.innerHTML = SEND_ICON
+    els.sendBtn.disabled = uploading || state.isSending || (!hasText && !hasFiles)
+    els.sendBtn.title = uploading
+      ? 'Дождись загрузки вложений…'
+      : state.isSending
+        ? 'ИИ отвечает в другом чате…'
+        : 'Отправить'
   }
 
   function autoResizeInput() {
@@ -1475,7 +1489,7 @@
   }
 
   async function sendMessage() {
-    if (state.isSending) return
+    if (state.isSending || state.addingFilesCount > 0) return
     const text = els.input.value.trim()
     const attachments = state.pendingAttachments.slice()
     if (!text && attachments.length === 0) return
@@ -1499,6 +1513,7 @@
     autoResizeInput()
     state.isSending = true
     state.streamingMessageId = null
+    state.streamingConversationId = conv.id
     state.stopRequested = false
     let pendingSources = []
     renderConversations()
@@ -1513,7 +1528,7 @@
         assistantMsg = { id: makeId(), role: 'assistant', content: '', thinking: '', sources: pendingSources }
         conv.messages.push(assistantMsg)
         state.streamingMessageId = assistantMsg.id
-        renderMessages()
+        if (state.activeId === conv.id) renderMessages()
       }
       return assistantMsg
     }
@@ -1528,14 +1543,14 @@
           if (!assistantMsg.sources || assistantMsg.sources.length === 0) assistantMsg.sources = pendingSources
           assistantMsg.thinking = fullThinking
           touchConversation(conv)
-          updateStreamingMessageUI(assistantMsg.id, assistantMsg)
+          if (state.activeId === conv.id) updateStreamingMessageUI(assistantMsg.id, assistantMsg)
         },
         onContent: (fullContent) => {
           const assistantMsg = ensureStreamingMessage()
           if (!assistantMsg.sources || assistantMsg.sources.length === 0) assistantMsg.sources = pendingSources
           assistantMsg.content = fullContent
           touchConversation(conv)
-          updateStreamingMessageUI(assistantMsg.id, assistantMsg)
+          if (state.activeId === conv.id) updateStreamingMessageUI(assistantMsg.id, assistantMsg)
         },
       })
 
@@ -1558,10 +1573,11 @@
       }
       touchConversation(conv)
       state.streamingMessageId = null
+      state.streamingConversationId = null
       state.isSending = false
       persistState()
       renderConversations()
-      renderMessages()
+      if (state.activeId === conv.id) renderMessages()
       updateSendState()
 
       if (state.settings.autoSpeak) {
@@ -1579,6 +1595,7 @@
         state.currentLlmController = null
         state.isSending = false
         state.streamingMessageId = null
+        state.streamingConversationId = null
         if (partial) {
           partial.content = (partial.content || '').trim()
           partial.thinking = (partial.thinking || '').trim()
@@ -1590,7 +1607,7 @@
           }
         }
         renderConversations()
-        renderMessages()
+        if (state.activeId === conv.id) renderMessages()
         updateSendState()
         toast('Ответ остановлен.', 'info', 2200)
         return
@@ -1598,6 +1615,7 @@
 
       state.isSending = false
       state.streamingMessageId = null
+      state.streamingConversationId = null
       if (partial) {
         partial.content = (partial.content || '').trim()
         partial.thinking = (partial.thinking || '').trim()
@@ -1609,7 +1627,7 @@
         }
       }
       renderConversations()
-      renderMessages()
+      if (state.activeId === conv.id) renderMessages()
       updateSendState()
       showError(err, 'llm')
       if (err instanceof AppError && err.kind === 'config') {
@@ -1866,7 +1884,11 @@
   async function addFiles(fileList) {
     const files = Array.from(fileList || [])
     if (files.length === 0) return
-    for (const file of files) {
+    state.addingFilesCount += 1
+    renderAttachments()
+    updateSendState()
+    try {
+      for (const file of files) {
       if (state.pendingAttachments.length >= MAX_FILES) {
         toast(`Можно прикрепить не больше ${MAX_FILES} файлов за раз.`, 'error')
         break
@@ -1902,9 +1924,12 @@
       } catch {
         toast(`Не удалось прочитать файл «${file.name}».`, 'error')
       }
+      }
+    } finally {
+      state.addingFilesCount = Math.max(0, state.addingFilesCount - 1)
+      renderAttachments()
+      updateSendState()
     }
-    renderAttachments()
-    updateSendState()
   }
 
   function removeAttachment(id) {
@@ -1924,7 +1949,24 @@
   function renderAttachments() {
     els.attachments.textContent = ''
     const list = state.pendingAttachments
-    els.attachments.classList.toggle('hidden', list.length === 0)
+    const isLoading = state.addingFilesCount > 0
+    els.attachments.classList.toggle('hidden', list.length === 0 && !isLoading)
+    if (isLoading) {
+      const loading = document.createElement('div')
+      loading.className = 'attachment-chip attachment-loading'
+      const icon = document.createElement('div')
+      icon.className = 'attachment-file-icon'
+      icon.textContent = '…'
+      const meta = document.createElement('div')
+      meta.className = 'attachment-meta'
+      const name = document.createElement('div')
+      name.className = 'attachment-name'
+      name.textContent = 'Загрузка вложения…'
+      meta.appendChild(name)
+      loading.appendChild(icon)
+      loading.appendChild(meta)
+      els.attachments.appendChild(loading)
+    }
     list.forEach((att) => {
       const chip = document.createElement('div')
       chip.className = 'attachment-chip'
@@ -2046,10 +2088,13 @@
 
   els.composer.addEventListener('submit', (event) => {
     event.preventDefault()
-    if (state.isSending) {
+    const conv = currentConversation()
+    const activeStreaming = state.isSending && state.streamingConversationId === (conv ? conv.id : null)
+    if (activeStreaming) {
       stopGeneration()
       return
     }
+    if (state.isSending || state.addingFilesCount > 0) return
     sendMessage()
   })
 
@@ -2061,12 +2106,30 @@
   els.input.addEventListener('keydown', (event) => {
     if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
       event.preventDefault()
-      if (!state.isSending) sendMessage()
+      if (!state.isSending && state.addingFilesCount === 0) sendMessage()
     }
   })
 
   els.micBtn.addEventListener('click', toggleRecognition)
   els.newChatTopbar.addEventListener('click', newChat)
+
+  els.messages.addEventListener('click', (event) => {
+    const btn = event.target.closest ? event.target.closest('.copy-code-btn') : null
+    if (!btn) return
+    const block = btn.closest('.code-block')
+    const codeEl = block ? block.querySelector('pre code') : null
+    const text = codeEl ? codeEl.textContent : ''
+    if (!text) return
+    window.copyTextToClipboard(text).then(() => {
+      const prev = btn.textContent
+      btn.textContent = 'Скопировано'
+      btn.classList.add('copied')
+      window.setTimeout(() => {
+        btn.textContent = prev || 'Скопировать'
+        btn.classList.remove('copied')
+      }, 1600)
+    })
+  })
 
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') {

@@ -1860,3 +1860,165 @@ a {
     padding: 0;
   }
 }
+
+/* ------------------------- Markdown / code blocks ------------------------- */
+
+.msg.assistant .bubble p {
+  margin: 0 0 10px;
+}
+.msg.assistant .bubble p:last-child {
+  margin-bottom: 0;
+}
+.msg.assistant .bubble h2,
+.msg.assistant .bubble h3,
+.msg.assistant .bubble h4 {
+  font-size: 17px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  margin: 14px 0 7px;
+  line-height: 1.25;
+}
+.msg.assistant .bubble h2:first-child,
+.msg.assistant .bubble h3:first-child,
+.msg.assistant .bubble h4:first-child {
+  margin-top: 0;
+}
+.msg.assistant .bubble ul,
+.msg.assistant .bubble ol {
+  margin: 8px 0 10px 22px;
+  padding: 0;
+}
+.msg.assistant .bubble li {
+  margin: 4px 0;
+  line-height: 1.5;
+}
+.msg.assistant .bubble strong {
+  font-weight: 700;
+  color: #141414;
+}
+.msg.assistant .bubble em {
+  font-style: italic;
+}
+.msg.assistant .bubble del {
+  opacity: 0.65;
+}
+.msg.assistant .bubble a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.msg.assistant .bubble blockquote {
+  border-left: 3px solid var(--accent);
+  padding: 4px 0 4px 10px;
+  margin: 8px 0;
+  color: var(--muted);
+}
+.msg.assistant .bubble hr {
+  border: none;
+  border-top: 2px solid #141414;
+  margin: 12px 0;
+  opacity: 0.25;
+}
+.msg.assistant .bubble code:not(.code-block code) {
+  font-family: var(--mono);
+  font-size: 0.86em;
+  background: var(--panel-2);
+  border: 1px solid #141414;
+  padding: 1px 5px;
+  border-radius: 2px;
+  color: #141414;
+  font-weight: 500;
+}
+
+.code-block {
+  margin: 12px 0;
+  border: 2px solid #141414;
+  background: #141414;
+  color: #f2efe7;
+  overflow: hidden;
+  border-radius: 2px;
+}
+.code-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 10px;
+  background: #1d1d1d;
+  border-bottom: 1px solid #3b3b3b;
+  font-family: var(--mono);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #c9c4ba;
+}
+.copy-code-btn {
+  flex: none;
+  border: 1px solid #666;
+  background: transparent;
+  color: #f2efe7;
+  font-family: var(--mono);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  padding: 4px 9px;
+  border-radius: 2px;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+.copy-code-btn:hover,
+.copy-code-btn.copied {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+.code-block pre {
+  margin: 0;
+  padding: 12px 14px;
+  overflow-x: auto;
+  background: #141414;
+}
+.code-block pre code {
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.55;
+  color: #f2efe7;
+  white-space: pre;
+  display: block;
+  background: transparent;
+  border: none;
+  padding: 0;
+}
+.tok-key {
+  color: #ff8f6b;
+  font-weight: 600;
+}
+.tok-str {
+  color: #a8e6a3;
+}
+.tok-com {
+  color: #8a8a8a;
+  font-style: italic;
+}
+.tok-num {
+  color: #f6c177;
+}
+.tok-tag {
+  color: #7cc4ff;
+}
+
+.thinking-text p {
+  margin: 0 0 8px;
+}
+.thinking-text p:last-child {
+  margin-bottom: 0;
+}
+.thinking-text code {
+  font-family: var(--mono);
+  font-size: 11px;
+}
+.attachment-loading .attachment-file-icon {
+  animation: pulse 1s infinite ease-in-out;
+}
