@@ -997,6 +997,82 @@
     return { text: text.trim(), artifacts }
   }
 
+  function parseStreamingFileBlocks(content) {
+    const src = String(content || '')
+    const pending = []
+    let text = src.replace(/```file[: ]?([\w+-]+)([^\n]*)\n([\s\S]*?)```/gi, (full, rawType, extra, body) => {
+      const type = String(rawType || 'txt').toLowerCase()
+      let rest = body.replace(/^\r?\n/, '')
+      let name = ''
+      const extraName = String(extra || '').match(/filename\s*[:=]\s*["']?([^"'\n]+)/i)
+      if (extraName) name = extraName[1].trim()
+      if (!name) {
+        const fn = rest.match(/^\s*filename\s*[:=]\s*(.+)\s*(?:\r?\n|$)/i)
+        if (fn) name = fn[1].trim().replace(/^["']|["']$/g, '')
+      }
+      pending.push({ type, name: name ? sanitizeFileName(name, type) : '' })
+      return ''
+    })
+    const openMatch = text.match(/```file[: ]?([\w+-]*)([^\n]*)(?:\n([\s\S]*))?$/i)
+    if (openMatch) {
+      const type = String(openMatch[1] || 'txt').toLowerCase() || 'txt'
+      const extra = openMatch[2] || ''
+      const body = openMatch[3] || ''
+      let name = ''
+      const extraName = extra.match(/filename\s*[:=]\s*["']?([^"'\n]+)/i)
+      if (extraName) name = extraName[1].trim()
+      if (!name) {
+        const fn = body.match(/^\s*filename\s*[:=]\s*(.+)(?:\r?\n|$)/i)
+        if (fn) name = fn[1].trim().replace(/^["']|["']$/g, '')
+      }
+      pending.push({ type, name: name ? sanitizeFileName(name, type) : '' })
+      text = text.slice(0, openMatch.index)
+    }
+    return { text: text.trim(), pending }
+  }
+
+  function pendingArtifactText(type) {
+    const t = String(type || '').toLowerCase()
+    if (t === 'pptx' || t === 'ppt') return 'Создаю презентацию…'
+    if (t === 'docx' || t === 'doc') return 'Создаю документ Word…'
+    if (t === 'xlsx' || t === 'xls' || t === 'csv') return 'Создаю таблицу…'
+    if (t === 'txt' || t === 'md') return 'Создаю текстовый файл…'
+    return 'Создаю файл…'
+  }
+
+  function renderPendingArtifacts(wrap, pendingList) {
+    const existing = wrap.querySelector('.artifact-pending-list')
+    if (existing) existing.remove()
+    if (!Array.isArray(pendingList) || pendingList.length === 0) return
+    const list = document.createElement('div')
+    list.className = 'artifacts-list artifact-pending-list'
+    pendingList.forEach((item) => {
+      const card = document.createElement('div')
+      card.className = 'artifact-card artifact-generating'
+      const icon = document.createElement('div')
+      icon.className = 'artifact-icon'
+      icon.textContent = String(item.type || 'file').toUpperCase().slice(0, 4)
+      const info = document.createElement('div')
+      info.className = 'artifact-info'
+      const name = document.createElement('div')
+      name.className = 'artifact-name'
+      name.textContent = item.name || 'Файл'
+      const meta = document.createElement('div')
+      meta.className = 'artifact-meta'
+      meta.textContent = pendingArtifactText(item.type)
+      info.appendChild(name)
+      info.appendChild(meta)
+      const spinner = document.createElement('span')
+      spinner.className = 'artifact-spinner'
+      spinner.setAttribute('aria-hidden', 'true')
+      card.appendChild(icon)
+      card.appendChild(info)
+      card.appendChild(spinner)
+      list.appendChild(card)
+    })
+    wrap.appendChild(list)
+  }
+
   function artifactTypeLabel(type) {
     const map = {
       docx: 'Word (DOCX)',
@@ -1250,9 +1326,14 @@
       const rawContent = msg.content || ''
       let displayContent = rawContent
       let artifacts = []
+      let pendingArtifacts = []
       if (msg.role === 'user') {
         lastUserText = rawContent
-      } else if (!isStreaming) {
+      } else if (isStreaming) {
+        const streamingParsed = parseStreamingFileBlocks(rawContent)
+        displayContent = streamingParsed.text
+        pendingArtifacts = streamingParsed.pending
+      } else {
         if (/```file[: ]?/i.test(rawContent)) {
           const parsed = extractFileArtifacts(rawContent)
           displayContent = parsed.text
@@ -1307,6 +1388,9 @@
         list.className = 'artifacts-list'
         artifacts.forEach((artifact) => list.appendChild(createArtifactCard(artifact)))
         wrap.appendChild(list)
+      }
+      if (pendingArtifacts.length > 0) {
+        renderPendingArtifacts(wrap, pendingArtifacts)
       }
 
       if (hasAttachments) {
@@ -1436,10 +1520,12 @@
   function updateStreamingMessageUI(id, msg) {
     const node = els.messages.querySelector(`.msg[data-id="${id}"]`)
     if (!node) return
+    const parsed = parseStreamingFileBlocks(msg.content || '')
     const bubble = node.querySelector('.bubble')
-    if (bubble) bubble.innerHTML = window.renderMarkdown(msg.content || '')
+    if (bubble) bubble.innerHTML = window.renderMarkdown(parsed.text)
     const thinking = node.querySelector('.thinking-text')
     if (thinking) thinking.innerHTML = window.renderMarkdown(msg.thinking || '')
+    renderPendingArtifacts(node, parsed.pending)
     els.chat.scrollTop = els.chat.scrollHeight
   }
 

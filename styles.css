@@ -2100,3 +2100,22 @@ a {
   opacity: 0.6;
   cursor: wait;
 }
+
+/* Pending artifact loader */
+.artifact-generating {
+  background: var(--panel-2);
+}
+.artifact-spinner {
+  width: 22px;
+  height: 22px;
+  flex: none;
+  border-radius: 50%;
+  border: 3px solid #c9c2b5;
+  border-top-color: var(--accent);
+  animation: artifact-spin 0.75s linear infinite;
+}
+@keyframes artifact-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
