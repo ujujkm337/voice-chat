@@ -181,6 +181,36 @@
         </div>
 
         <div class="composer-wrap">
+          <div class="composer-tools">
+            <div class="tool-group">
+              <button class="tool-btn" id="gallery-btn" type="button" title="Выбрать фото из галереи" aria-label="Выбрать фото из галереи">
+                <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="8.5" cy="9.5" r="1.7" fill="currentColor"/><path d="M4 17l5-5 4 4 3-2 4 3" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>
+                <span>Галерея</span>
+              </button>
+              <button class="tool-btn" id="file-btn" type="button" title="Прикрепить файл" aria-label="Прикрепить файл">
+                <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M20 11.5l-8.1 8.1a5 5 0 0 1-7.1-7.1l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.6 1.6 0 0 1-2.3-2.3l7.8-7.8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                <span>Файл</span>
+              </button>
+              <button class="tool-btn" id="camera-btn" type="button" title="Открыть камеру" aria-label="Открыть камеру">
+                <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M4 8h3l1.5-2h7L17 8h3v11H4V8Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><circle cx="12" cy="13.5" r="3.2" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+                <span>Камера</span>
+              </button>
+            </div>
+            <div class="tool-group">
+              <button class="mode-btn" id="thinking-toggle" type="button" aria-pressed="false" title="Режим размышлений: ИИ сначала обдумывает ответ">
+                <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="M12 3a5 5 0 0 0-5 5c0 1.8.9 3.2 2.2 4.1V16h5.6v-3.9C16.1 11.2 17 9.8 17 8a5 5 0 0 0-5-5ZM9.5 19h5M10 21h4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                <span>Размышления</span>
+              </button>
+              <button class="mode-btn" id="search-toggle" type="button" aria-pressed="false" title="Поиск в интернете: ИИ использует свежие результаты из сети">
+                <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18" fill="none" stroke="currentColor" stroke-width="1.7"/></svg>
+                <span>Поиск в интернете</span>
+              </button>
+            </div>
+          </div>
+          <div class="attachments hidden" id="attachments"></div>
+          <input type="file" id="gallery-input" accept="image/*" multiple hidden />
+          <input type="file" id="file-input" multiple hidden />
+          <input type="file" id="camera-input" accept="image/*" capture="environment" hidden />
           <form class="composer" id="composer">
             <button class="mic-btn" id="mic-btn" type="button" aria-label="Голосовой ввод" title="Голосовой ввод (русский)">
               <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3ZM6 11a6 6 0 0 0 12 0M12 17v4M9 21h6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -195,7 +225,7 @@
               <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M4 12l16-8-6 8 6 8-16-8Z" fill="currentColor"/></svg>
             </button>
           </form>
-          <div class="composer-note" id="composer-note">Голосовой ввод использует Web Speech API браузера</div>
+          <div class="composer-note" id="composer-note">Enter — отправить · файлы, галерея и камера: доступ запросит браузер</div>
         </div>
       </main>
     </div>
