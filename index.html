@@ -86,6 +86,26 @@
             </label>
           </section>
 
+          <section class="settings-section account-section">
+            <div class="section-title"><span>03</span> Аккаунт</div>
+
+            <div id="account-logged-out">
+              <p class="account-text">Войди или создай аккаунт, чтобы чаты и настройки сохранялись на сервере и были доступны с других устройств.</p>
+              <button class="btn primary account-action-btn" id="settings-login-btn" type="button">Войти или создать аккаунт</button>
+            </div>
+
+            <div id="account-logged-in" class="hidden">
+              <div class="server-model-card">
+                <div>
+                  <span class="server-model-label">Вы вошли как</span>
+                  <div class="server-model-name" id="settings-username">@user</div>
+                </div>
+                <span class="server-pill">Аккаунт</span>
+              </div>
+              <button class="btn ghost account-action-btn" id="settings-logout-btn" type="button">Выйти из аккаунта</button>
+            </div>
+          </section>
+
           <div class="settings-note">
             API-ключи не нужны: ИИ работает через сервер, озвучка — локально на устройстве. Настройки и чаты
             сохраняются в аккаунте, а для гостя — в этой сессии.
@@ -130,16 +150,10 @@
               <span class="switch-track"><span class="switch-thumb"></span></span>
               <span class="switch-label">Автоозвучка</span>
             </label>
-            <button class="btn ghost icon-only-mobile" id="clear-chat" type="button" title="Очистить текущий чат">
-              <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-              <span>Очистить</span>
+            <button class="btn ghost icon-only-mobile" id="new-chat-topbar" type="button" title="Начать новый чат">
+              <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
+              <span>Новый чат</span>
             </button>
-            <span class="account-sep" aria-hidden="true"></span>
-            <button class="btn ghost account-btn" id="account-btn" type="button" aria-label="Войти в аккаунт" title="Войти">
-              <svg viewBox="0 0 24 24" width="19" height="19" aria-hidden="true"><circle cx="12" cy="8" r="3.4" fill="currentColor"/><path d="M4.8 20.2c.5-3.7 3.2-5.7 7.2-5.7s6.7 2 7.2 5.7H4.8Z" fill="currentColor"/></svg>
-            </button>
-            <span class="user-chip hidden" id="user-chip"></span>
-            <button class="btn ghost hidden" id="logout-btn" type="button">Выйти</button>
           </div>
         </header>
 
@@ -161,7 +175,6 @@
             </div>
             <div class="welcome-actions">
               <button class="btn primary" id="welcome-settings" type="button">Открыть настройки</button>
-              <button class="btn ghost" id="welcome-auth" type="button">Войти или создать аккаунт</button>
             </div>
           </div>
           <div class="messages" id="messages"></div>

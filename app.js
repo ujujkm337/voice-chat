@@ -23,7 +23,11 @@
     openSettings: $('open-settings'),
     closeSettings: $('close-settings'),
     welcomeSettings: $('welcome-settings'),
-    welcomeAuth: $('welcome-auth'),
+    settingsLoginBtn: $('settings-login-btn'),
+    settingsLogoutBtn: $('settings-logout-btn'),
+    accountLoggedOut: $('account-logged-out'),
+    accountLoggedIn: $('account-logged-in'),
+    settingsUsername: $('settings-username'),
     savedBadge: $('saved-badge'),
     tabSettings: $('tab-settings'),
     tabChats: $('tab-chats'),
@@ -38,7 +42,7 @@
     localVoice: $('localVoice'),
     localVoiceHint: $('localVoiceHint'),
     autoSpeak: $('autoSpeak'),
-    clearChat: $('clear-chat'),
+    newChatTopbar: $('new-chat-topbar'),
     chat: $('chat'),
     welcome: $('welcome'),
     messages: $('messages'),
@@ -49,9 +53,6 @@
     composerNote: $('composer-note'),
     toasts: $('toasts'),
     audio: $('audio-player'),
-    accountBtn: $('account-btn'),
-    userChip: $('user-chip'),
-    logoutBtn: $('logout-btn'),
     authModal: $('auth-modal'),
     authBackdrop: $('auth-backdrop'),
     authClose: $('auth-close'),
@@ -86,6 +87,8 @@
     cloudSaving: false,
     cloudQueued: false,
     lastCloudErrorAt: 0,
+    currentLlmController: null,
+    stopRequested: false,
   }
 
   class AppError extends Error {
@@ -567,18 +570,14 @@
 
   function updateAccountUI() {
     if (state.user) {
-      els.accountBtn.classList.add('hidden')
-      els.userChip.textContent = `@${state.user.username}`
-      els.userChip.classList.remove('hidden')
-      els.logoutBtn.classList.remove('hidden')
-      els.welcomeAuth.classList.add('hidden')
+      els.accountLoggedOut.classList.add('hidden')
+      els.accountLoggedIn.classList.remove('hidden')
+      els.settingsUsername.textContent = `@${state.user.username}`
       els.chatsNote.textContent = 'Чаты сохраняются в аккаунте и доступны на других устройствах.'
     } else {
-      els.accountBtn.classList.remove('hidden')
-      els.userChip.classList.add('hidden')
-      els.logoutBtn.classList.add('hidden')
-      els.welcomeAuth.classList.remove('hidden')
-      els.chatsNote.textContent = 'Войди в аккаунт, чтобы история чатов сохранялась на сервере и была доступна с других устройств.'
+      els.accountLoggedOut.classList.remove('hidden')
+      els.accountLoggedIn.classList.add('hidden')
+      els.chatsNote.textContent = 'Войди в аккаунт во вкладке «Настройки», чтобы история чатов сохранялась на сервере.'
     }
     setBadge(baseBadgeText(), Boolean(state.user))
   }
@@ -938,8 +937,25 @@
     })
   }
 
+  const SEND_ICON =
+    '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M4 12l16-8-6 8 6 8-16-8Z" fill="currentColor"/></svg>'
+  const STOP_ICON =
+    '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1.5" fill="currentColor"/></svg>'
+
   function updateSendState() {
-    els.sendBtn.disabled = state.isSending || els.input.value.trim().length === 0
+    if (state.isSending) {
+      els.sendBtn.disabled = false
+      els.sendBtn.classList.add('stop')
+      els.sendBtn.setAttribute('aria-label', 'Остановить ответ')
+      els.sendBtn.title = 'Остановить ответ'
+      els.sendBtn.innerHTML = STOP_ICON
+      return
+    }
+    els.sendBtn.classList.remove('stop')
+    els.sendBtn.setAttribute('aria-label', 'Отправить')
+    els.sendBtn.title = 'Отправить'
+    els.sendBtn.disabled = els.input.value.trim().length === 0
+    els.sendBtn.innerHTML = SEND_ICON
   }
 
   function autoResizeInput() {
@@ -1009,11 +1025,27 @@
 
   async function fetchWithTimeout(url, options, timeoutMs) {
     const controller = new AbortController()
+    const { _kind, _signal, ...fetchOptions } = options || {}
+    let userAborted = false
+    const onExternalAbort = () => {
+      userAborted = true
+      controller.abort()
+    }
+    if (_signal) {
+      if (_signal.aborted) {
+        userAborted = true
+        controller.abort()
+      } else {
+        _signal.addEventListener('abort', onExternalAbort, { once: true })
+      }
+    }
     const timer = window.setTimeout(() => controller.abort(), timeoutMs)
-    const { _kind, ...fetchOptions } = options || {}
     try {
       return await fetch(url, { ...fetchOptions, signal: controller.signal })
     } catch (err) {
+      if (userAborted || (_signal && _signal.aborted)) {
+        throw new AppError('Генерация остановлена.', { kind: 'aborted' })
+      }
       if (err && err.name === 'AbortError') {
         throw new AppError('Превышено время ожидания ответа. Проверь соединение и попробуй ещё раз.', {
           kind: _kind,
@@ -1028,6 +1060,7 @@
       throw err
     } finally {
       window.clearTimeout(timer)
+      if (_signal) _signal.removeEventListener('abort', onExternalAbort)
     }
   }
 
@@ -1116,34 +1149,42 @@
     const headers = { 'Content-Type': 'application/json', Accept: 'application/json' }
     if (state.authToken) headers.Authorization = `Bearer ${state.authToken}`
 
-    const resp = await fetchWithTimeout(
-      `${API_BASE}/api/chat`,
-      {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({ messages }),
-        _kind: 'llm',
-      },
-      120000
-    )
-
-    let data = null
+    const controller = new AbortController()
+    state.currentLlmController = controller
     try {
-      data = await resp.json()
-    } catch {
-      data = null
-    }
+      const resp = await fetchWithTimeout(
+        `${API_BASE}/api/chat`,
+        {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ messages }),
+          _kind: 'llm',
+          _signal: controller.signal,
+        },
+        120000
+      )
 
-    if (!resp.ok) {
-      const message = (data && typeof data.error === 'string' && data.error) || `Сервер ИИ вернул ошибку ${resp.status}.`
-      throw new AppError(message, { kind: 'llm', status: resp.status })
-    }
+      let data = null
+      try {
+        data = await resp.json()
+      } catch {
+        data = null
+      }
 
-    const content = data && typeof data.content === 'string' ? data.content.trim() : ''
-    if (!content) {
-      throw new AppError('Сервер ИИ вернул пустой ответ. Попробуй ещё раз.', { kind: 'llm' })
+      if (!resp.ok) {
+        const message =
+          (data && typeof data.error === 'string' && data.error) || `Сервер ИИ вернул ошибку ${resp.status}.`
+        throw new AppError(message, { kind: 'llm', status: resp.status })
+      }
+
+      const content = data && typeof data.content === 'string' ? data.content.trim() : ''
+      if (!content) {
+        throw new AppError('Сервер ИИ вернул пустой ответ. Попробуй ещё раз.', { kind: 'llm' })
+      }
+      return content
+    } finally {
+      if (state.currentLlmController === controller) state.currentLlmController = null
     }
-    return content
   }
 
   async function sendMessage() {
@@ -1183,6 +1224,15 @@
         })
       }
     } catch (err) {
+      if ((err instanceof AppError && err.kind === 'aborted') || state.stopRequested) {
+        state.stopRequested = false
+        state.currentLlmController = null
+        state.isSending = false
+        renderMessages()
+        updateSendState()
+        toast('Ответ остановлен.', 'info', 2200)
+        return
+      }
       state.isSending = false
       renderMessages()
       updateSendState()
@@ -1191,6 +1241,18 @@
         openSettings('settings')
       }
     }
+  }
+
+  function stopGeneration() {
+    if (state.currentLlmController) {
+      state.stopRequested = true
+      try {
+        state.currentLlmController.abort()
+      } catch {
+        // ignore
+      }
+    }
+    stopAudio()
   }
 
   /* ---------------------------- TTS ---------------------------- */
@@ -1403,15 +1465,14 @@
   els.openSettings.addEventListener('click', () => openSettings())
   els.closeSettings.addEventListener('click', closeSettings)
   els.welcomeSettings.addEventListener('click', () => openSettings('settings'))
-  els.welcomeAuth.addEventListener('click', () => openAuth('login'))
   els.backdrop.addEventListener('click', closeSettings)
 
   els.tabSettings.addEventListener('click', () => setSidebarTab('settings'))
   els.tabChats.addEventListener('click', () => setSidebarTab('chats'))
   els.newChatBtn.addEventListener('click', newChat)
 
-  els.accountBtn.addEventListener('click', () => openAuth('login'))
-  els.logoutBtn.addEventListener('click', logout)
+  els.settingsLoginBtn.addEventListener('click', () => openAuth('login'))
+  els.settingsLogoutBtn.addEventListener('click', logout)
 
   els.authForm.addEventListener('submit', submitAuth)
   els.authClose.addEventListener('click', closeAuth)
@@ -1422,6 +1483,10 @@
 
   els.composer.addEventListener('submit', (event) => {
     event.preventDefault()
+    if (state.isSending) {
+      stopGeneration()
+      return
+    }
     sendMessage()
   })
 
@@ -1438,7 +1503,7 @@
   })
 
   els.micBtn.addEventListener('click', toggleRecognition)
-  els.clearChat.addEventListener('click', clearChat)
+  els.newChatTopbar.addEventListener('click', newChat)
 
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') {
