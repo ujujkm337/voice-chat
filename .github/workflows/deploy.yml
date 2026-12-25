@@ -18,7 +18,7 @@ jobs:
       - name: Prepare dist
         run: |
           mkdir -p dist
-          cp index.html styles.css app.js favicon.svg .nojekyll CNAME dist/
+          cp index.html styles.css markdown.js app.js favicon.svg .nojekyll CNAME dist/
 
       - name: Deploy to gh-pages
         uses: JamesIves/github-pages-deploy-action@v4
