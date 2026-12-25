@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#f2efe7" />
+    <meta
+      name="description"
+      content="Голосовой чат с нейросетью: свои API-ключи, текст или голос, озвучка ответов через TTS."
+    />
+    <title>Voice Chat — ai.703070.xyz</title>
+    <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div class="app" id="app">
+      <div class="backdrop" id="backdrop" aria-hidden="true"></div>
+
+      <aside class="sidebar" id="sidebar" aria-label="Настройки">
+        <div class="sidebar-head">
+          <div>
+            <div class="brand-small">703070.xyz <span style="color:#e8442a">ai</span></div>
+            <div class="saved-badge" id="saved-badge">Сохраняется в этом браузере</div>
+          </div>
+          <button class="icon-btn close-sidebar" id="close-settings" type="button" aria-label="Закрыть настройки">
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+          </button>
+        </div>
+
+        <div class="sidebar-scroll">
+          <section class="settings-section">
+            <div class="section-title"><span>01</span> LLM</div>
+
+            <label class="field">
+              <span>Base URL <small>OpenAI-совместимый</small></span>
+              <input
+                id="llmBaseUrl"
+                type="url"
+                inputmode="url"
+                autocomplete="off"
+                spellcheck="false"
+                placeholder="https://openrouter.ai/api/v1"
+              />
+              <em>К адресу добавится <code>/chat/completions</code>, если его нет.</em>
+            </label>
+
+            <label class="field">
+              <span>API-ключ</span>
+              <div class="secret-wrap">
+                <input
+                  id="llmApiKey"
+                  type="password"
+                  autocomplete="off"
+                  spellcheck="false"
+                  placeholder="sk-..."
+                />
+                <button class="reveal-btn" type="button" data-reveal="llmApiKey" aria-label="Показать ключ">Показать</button>
+              </div>
+            </label>
+
+            <label class="field">
+              <span>Модель</span>
+              <input
+                id="llmModel"
+                type="text"
+                autocomplete="off"
+                spellcheck="false"
+                placeholder="openai/gpt-4o-mini"
+              />
+            </label>
+
+            <label class="field">
+              <span>System Prompt <small>характер и стиль общения</small></span>
+              <textarea
+                id="systemPrompt"
+                rows="4"
+                placeholder="Например: Ты — дружелюбный голосовой ассистент. Отвечай кратко и по делу."
+              ></textarea>
+            </label>
+          </section>
+
+          <section class="settings-section">
+            <div class="section-title"><span>02</span> Озвучка (TTS)</div>
+
+            <label class="field">
+              <span>Провайдер</span>
+              <select id="ttsProvider">
+                <option value="local">Локально на смартфоне (Web Speech API)</option>
+                <option value="elevenlabs">ElevenLabs</option>
+                <option value="fish">Fish Audio</option>
+                <option value="custom">Кастомный OpenAI-совместимый</option>
+              </select>
+            </label>
+
+            <label class="field" id="localVoiceField">
+              <span>Голос устройства <small>Web Speech API</small></span>
+              <select id="localVoice">
+                <option value="">Автоматически (ru-RU)</option>
+              </select>
+              <em id="localVoiceHint">Используются голоса, установленные в системе смартфона.</em>
+            </label>
+
+            <label class="field" id="ttsEndpointField">
+              <span>TTS Endpoint URL</span>
+              <input
+                id="ttsEndpoint"
+                type="url"
+                inputmode="url"
+                autocomplete="off"
+                spellcheck="false"
+                placeholder="https://api.openai.com/v1/audio/speech"
+              />
+              <em>Полный адрес или база: при необходимости добавится <code>/audio/speech</code>.</em>
+            </label>
+
+            <label class="field" id="ttsKeyField">
+              <span>API-ключ TTS</span>
+              <div class="secret-wrap">
+                <input
+                  id="ttsApiKey"
+                  type="password"
+                  autocomplete="off"
+                  spellcheck="false"
+                  placeholder="Ключ выбранного TTS-провайдера"
+                />
+                <button class="reveal-btn" type="button" data-reveal="ttsApiKey" aria-label="Показать ключ">Показать</button>
+              </div>
+            </label>
+
+            <label class="field" id="ttsVoiceField">
+              <span>Voice ID</span>
+              <input
+                id="ttsVoiceId"
+                type="text"
+                autocomplete="off"
+                spellcheck="false"
+                placeholder="ID или reference_id голоса"
+              />
+              <em id="voice-hint">Голос из библиотеки ElevenLabs.</em>
+            </label>
+
+            <label class="field" id="ttsModelField">
+              <span>Модель TTS <small>необязательно</small></span>
+              <input
+                id="ttsModel"
+                type="text"
+                autocomplete="off"
+                spellcheck="false"
+                placeholder="tts-1"
+              />
+            </label>
+          </section>
+
+          <div class="settings-note">
+            Ключи и настройки хранятся только в <code>localStorage</code> этого браузера и никуда не отправляются, кроме
+            выбранных тобой API.
+          </div>
+        </div>
+      </aside>
+
+      <main class="main">
+        <header class="topbar">
+          <div class="topbar-left">
+            <button class="icon-btn settings-toggle" id="open-settings" type="button" aria-label="Открыть настройки">
+              <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10M16 4v6M8 14v6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+            </button>
+            <div class="brand">
+              <span class="brand-mark" aria-hidden="true">
+                <svg viewBox="0 0 40 40" width="34" height="34">
+                  <rect width="40" height="40" rx="11" fill="#ff5a36" />
+                  <path d="M15 12h5.2v6.3c1-1.4 2.6-2.2 4.8-2.2 3.8 0 6.3 2.8 6.3 7.4V28h-5v-4.1c0-2-.8-3.2-2.5-3.2-1.8 0-2.8 1.2-2.8 3.3V28H15V12Z" fill="#0c0e11" />
+                </svg>
+              </span>
+              <div>
+                <div class="brand-title">Voice Chat</div>
+                <div class="brand-sub">ai.703070.xyz · текст · голос · TTS</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="topbar-actions">
+            <label class="switch" title="Автоматически озвучивать ответы ИИ">
+              <input id="autoSpeak" type="checkbox" />
+              <span class="switch-track"><span class="switch-thumb"></span></span>
+              <span class="switch-label">Автоозвучка</span>
+            </label>
+            <button class="btn ghost" id="clear-chat" type="button" title="Очистить историю чата">
+              <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              <span>Очистить</span>
+            </button>
+          </div>
+        </header>
+
+        <div class="chat" id="chat" aria-live="polite">
+          <div class="welcome" id="welcome">
+            <div class="welcome-orb" aria-hidden="true">
+              <svg viewBox="0 0 48 48" width="46" height="46"><path d="M8 24v-4m8 8V12m8 24V8m8 24V16m8 12v-8" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round"/></svg>
+            </div>
+            <h1>Голосовой чат с нейросетью</h1>
+            <p>
+              Заполни настройки слева: адрес и ключ LLM, модель и TTS-провайдера. Потом пиши текстом или нажми на
+              микрофон — ответы ИИ можно озвучивать автоматически.
+            </p>
+            <div class="welcome-hints">
+              <span>Ключи только в localStorage</span>
+              <span>Enter — отправить</span>
+              <span>Shift + Enter — новая строка</span>
+            </div>
+            <button class="btn primary" id="welcome-settings" type="button">Открыть настройки</button>
+          </div>
+          <div class="messages" id="messages"></div>
+        </div>
+
+        <div class="composer-wrap">
+          <form class="composer" id="composer">
+            <button class="mic-btn" id="mic-btn" type="button" aria-label="Голосовой ввод" title="Голосовой ввод (русский)">
+              <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3ZM6 11a6 6 0 0 0 12 0M12 17v4M9 21h6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+            <textarea
+              id="input"
+              rows="1"
+              placeholder="Напиши сообщение…"
+              aria-label="Сообщение"
+            ></textarea>
+            <button class="send-btn" id="send-btn" type="submit" aria-label="Отправить">
+              <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M4 12l16-8-6 8 6 8-16-8Z" fill="currentColor"/></svg>
+            </button>
+          </form>
+          <div class="composer-note" id="composer-note">Голосовой ввод использует Web Speech API браузера</div>
+        </div>
+      </main>
+    </div>
+
+    <div class="toasts" id="toasts" aria-live="assertive"></div>
+
+    <audio id="audio-player" preload="none"></audio>
+    <script src="app.js"></script>
+  </body>
+</html>
