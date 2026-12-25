@@ -2022,3 +2022,81 @@ a {
 .attachment-loading .attachment-file-icon {
   animation: pulse 1s infinite ease-in-out;
 }
+
+/* ------------------------- Artifact file cards ------------------------- */
+.artifacts-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  margin-top: 10px;
+}
+.artifact-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 10px;
+  border: 2px solid #141414;
+  background: var(--card);
+  max-width: 520px;
+  width: 100%;
+}
+.artifact-icon {
+  width: 42px;
+  height: 42px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border: 2px solid #141414;
+  background: #141414;
+  color: #f2efe7;
+  font-family: var(--mono);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+.artifact-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.artifact-name {
+  font-size: 13px;
+  font-weight: 800;
+  color: #141414;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.artifact-meta {
+  font-family: var(--mono);
+  font-size: 9px;
+  color: var(--faint);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.artifact-download {
+  flex: none;
+  height: 32px;
+  padding: 0 11px;
+  border: 2px solid #141414;
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+.artifact-download:hover {
+  background: #141414;
+  border-color: #141414;
+  color: var(--bg);
+}
+.artifact-download:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}

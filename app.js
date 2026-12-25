@@ -60,6 +60,8 @@
     galleryInput: $('gallery-input'),
     fileInput: $('file-input'),
     cameraInput: $('camera-input'),
+    notifyBtn: $('notify-btn'),
+    notifyText: $('notify-text'),
     toasts: $('toasts'),
     audio: $('audio-player'),
     authModal: $('auth-modal'),
@@ -900,12 +902,311 @@
 
   /* ---------------------------- Rendering ---------------------------- */
 
+  const LIB_URLS = {
+    docx: 'https://cdn.jsdelivr.net/npm/docx@8.5.0/build/index.umd.js',
+    xlsx: 'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js',
+    pptx: 'https://cdn.jsdelivr.net/npm/pptxgenjs@3.12.0/dist/pptxgen.bundle.js',
+  }
+  const loadedScripts = new Map()
+
+  function loadScriptOnce(url) {
+    if (loadedScripts.has(url)) return loadedScripts.get(url)
+    const promise = new Promise((resolve, reject) => {
+      const existing = Array.from(document.scripts).find((s) => s.src === url)
+      if (existing) {
+        resolve()
+        return
+      }
+      const el = document.createElement('script')
+      el.src = url
+      el.async = true
+      el.onload = () => resolve()
+      el.onerror = () => reject(new Error('Не удалось загрузить библиотеку для создания файла. Проверь интернет.'))
+      document.head.appendChild(el)
+    })
+    loadedScripts.set(url, promise)
+    return promise
+  }
+
+  function sanitizeFileName(name, type) {
+    let clean = String(name || '').trim().replace(/[\\/:*?"<>|]+/g, '_')
+    clean = clean.replace(/^\.+/, '')
+    if (!clean) clean = `file.${type}`
+    if (!/\.[a-z0-9]{1,8}$/i.test(clean)) clean += `.${type}`
+    return clean.slice(0, 120)
+  }
+
+  function extractFileArtifacts(content) {
+    const artifacts = []
+    const regex = /```file:([\w+-]+)[ \t]*\n([\s\S]*?)```/gi
+    const text = String(content || '').replace(regex, (full, rawType, body) => {
+      const type = String(rawType || 'txt').toLowerCase()
+      let rest = body.replace(/^\r?\n/, '')
+      let name = ''
+      const firstLineMatch = rest.match(/^\s*filename\s*:\s*(.+)\s*(?:\r?\n|$)/i)
+      if (firstLineMatch) {
+        name = firstLineMatch[1].trim().replace(/^["']|["']$/g, '')
+        rest = rest.slice(firstLineMatch[0].length)
+      }
+      if (/^\s*---\s*(?:\r?\n|$)/.test(rest)) {
+        rest = rest.replace(/^\s*---\s*(?:\r?\n|$)/, '')
+      }
+      const fileContent = rest.replace(/\s+$/, '')
+      const finalName = sanitizeFileName(name, type)
+      artifacts.push({
+        id: makeId(),
+        name: finalName,
+        type,
+        content: fileContent,
+      })
+      return ''
+    })
+    return { text: text.trim(), artifacts }
+  }
+
+  function artifactTypeLabel(type) {
+    const map = {
+      docx: 'Word',
+      doc: 'Word',
+      xlsx: 'Таблица Excel',
+      xls: 'Таблица Excel',
+      pptx: 'Презентация',
+      ppt: 'Презентация',
+      txt: 'Текстовый файл',
+      md: 'Markdown',
+      csv: 'CSV-таблица',
+      json: 'JSON',
+      html: 'HTML',
+      css: 'CSS',
+      js: 'JavaScript',
+    }
+    return map[type] || String(type || 'файл').toUpperCase()
+  }
+
+  function writeFileBytes(blob, filename) {
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = filename
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    window.setTimeout(() => URL.revokeObjectURL(url), 2000)
+  }
+
+  async function buildDocxBlob(content) {
+    await loadScriptOnce(LIB_URLS.docx)
+    const docx = window.docx
+    if (!docx || !docx.Document || !docx.Packer) throw new Error('Библиотека Word не загрузилась.')
+    const { Document, Packer, Paragraph, TextRun, HeadingLevel } = docx
+    const paragraphs = String(content || '')
+      .split(/\r?\n/)
+      .map((rawLine) => {
+        const line = rawLine.trim()
+        if (!line) return new Paragraph({ text: '' })
+        const heading = line.match(/^(#{1,3})\s+(.*)$/)
+        if (heading) {
+          const level =
+            heading[1].length === 1
+              ? HeadingLevel.HEADING_1
+              : heading[1].length === 2
+                ? HeadingLevel.HEADING_2
+                : HeadingLevel.HEADING_3
+          return new Paragraph({ text: heading[2], heading: level })
+        }
+        const bullet = line.match(/^[-*+]\s+(.*)$/)
+        if (bullet) return new Paragraph({ text: bullet[1], bullet: { level: 0 } })
+        return new Paragraph({ children: [new TextRun({ text: rawLine })] })
+      })
+    const doc = new Document({ sections: [{ properties: {}, children: paragraphs }] })
+    return await Packer.toBlob(doc)
+  }
+
+  async function buildXlsxBlob(content) {
+    await loadScriptOnce(LIB_URLS.xlsx)
+    const XLSX = window.XLSX
+    if (!XLSX) throw new Error('Библиотека таблиц не загрузилась.')
+    const text = String(content || '')
+    const fs = text.includes(';') && !text.includes(',') ? ';' : ','
+    const workbook = XLSX.read(text, { type: 'string', FS: fs })
+    if (!workbook || !workbook.SheetNames || workbook.SheetNames.length === 0) {
+      throw new Error('Не удалось разобрать таблицу.')
+    }
+    workbook.SheetNames[0] = workbook.SheetNames[0] || 'Таблица'
+    const array = XLSX.write(workbook, { bookType: 'xlsx', type: 'array' })
+    return new Blob([array], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' })
+  }
+
+  async function buildPptxBlob(content) {
+    await loadScriptOnce(LIB_URLS.pptx)
+    const PptxGenJS = window.PptxGenJS
+    if (!PptxGenJS) throw new Error('Библиотека презентаций не загрузилась.')
+    const pptx = new PptxGenJS()
+    pptx.layout = 'LAYOUT_WIDE'
+    const slides = String(content || '')
+      .split(/\r?\n\s*---\s*(?:\r?\n|$)/)
+      .map((part) => part.trim())
+      .filter(Boolean)
+    if (slides.length === 0) slides.push('# Презентация')
+    slides.forEach((slideText, index) => {
+      const lines = slideText.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)
+      let title = ''
+      const bullets = []
+      lines.forEach((line) => {
+        if (!title && /^#\s+/.test(line)) {
+          title = line.replace(/^#\s+/, '')
+          return
+        }
+        if (/^#{2,}\s+/.test(line)) {
+          if (title) bullets.push(line.replace(/^#{2,}\s+/, ''))
+          else title = line.replace(/^#{2,}\s+/, '')
+          return
+        }
+        bullets.push(line.replace(/^[-*+]\s+/, '').replace(/^\d+[.)]\s+/, ''))
+      })
+      if (!title) title = `Слайд ${index + 1}`
+      const slide = pptx.addSlide()
+      slide.background = { color: 'F2EFE7' }
+      slide.addText(title, {
+        x: 0.6,
+        y: 0.45,
+        w: 12.1,
+        h: 1.05,
+        fontSize: 30,
+        bold: true,
+        color: '141414',
+        fontFace: 'Arial',
+      })
+      slide.addShape(pptx.ShapeType.rect, {
+        x: 0.62,
+        y: 1.55,
+        w: 1.15,
+        h: 0.09,
+        fill: { color: 'E8442A' },
+        line: { color: 'E8442A' },
+      })
+      if (bullets.length > 0) {
+        slide.addText(
+          bullets.map((t) => ({ text: t, options: { bullet: true, breakLine: true } })),
+          {
+            x: 0.78,
+            y: 1.95,
+            w: 11.8,
+            h: 4.85,
+            fontSize: 18,
+            color: '2B2B2B',
+            fontFace: 'Arial',
+            valign: 'top',
+          }
+        )
+      }
+    })
+    const out = await pptx.write({ outputType: 'blob' })
+    if (out instanceof Blob) return out
+    if (out instanceof ArrayBuffer) {
+      return new Blob([out], { type: 'application/vnd.openxmlformats-officedocument.presentationml.presentation' })
+    }
+    throw new Error('Не удалось собрать презентацию.')
+  }
+
+  async function downloadArtifact(artifact) {
+    const type = String(artifact.type || 'txt').toLowerCase()
+    const name = sanitizeFileName(artifact.name, type)
+    if (type === 'docx' || type === 'doc') {
+      const blob = await buildDocxBlob(artifact.content)
+      writeFileBytes(
+        blob,
+        name.replace(/\.doc$/i, '.docx')
+      )
+      return
+    }
+    if (type === 'xlsx' || type === 'xls') {
+      const blob = await buildXlsxBlob(artifact.content)
+      writeFileBytes(blob, name.replace(/\.xls$/i, '.xlsx'))
+      return
+    }
+    if (type === 'pptx' || type === 'ppt') {
+      const blob = await buildPptxBlob(artifact.content)
+      writeFileBytes(blob, name.replace(/\.ppt$/i, '.pptx'))
+      return
+    }
+    const mimeMap = {
+      txt: 'text/plain;charset=utf-8',
+      md: 'text/markdown;charset=utf-8',
+      csv: 'text/csv;charset=utf-8',
+      json: 'application/json;charset=utf-8',
+      html: 'text/html;charset=utf-8',
+      css: 'text/css;charset=utf-8',
+      js: 'application/javascript;charset=utf-8',
+      xml: 'application/xml;charset=utf-8',
+    }
+    const mime = mimeMap[type] || 'text/plain;charset=utf-8'
+    writeFileBytes(new Blob([artifact.content], { type: mime }), name)
+  }
+
+  function createArtifactCard(artifact) {
+    const card = document.createElement('div')
+    card.className = 'artifact-card'
+
+    const icon = document.createElement('div')
+    icon.className = 'artifact-icon'
+    icon.textContent = artifact.type.toUpperCase().slice(0, 4)
+
+    const info = document.createElement('div')
+    info.className = 'artifact-info'
+    const name = document.createElement('div')
+    name.className = 'artifact-name'
+    name.textContent = artifact.name
+    name.title = artifact.name
+    const meta = document.createElement('div')
+    meta.className = 'artifact-meta'
+    meta.textContent = `${artifactTypeLabel(artifact.type)} · ${formatFileSize(new Blob([artifact.content]).size)}`
+    info.appendChild(name)
+    info.appendChild(meta)
+
+    const btn = document.createElement('button')
+    btn.type = 'button'
+    btn.className = 'artifact-download'
+    btn.textContent = 'Скачать'
+    btn.addEventListener('click', async () => {
+      if (btn.disabled) return
+      btn.disabled = true
+      const prev = btn.textContent
+      btn.textContent = 'Готовлю…'
+      try {
+        await downloadArtifact(artifact)
+        btn.textContent = 'Готово'
+        window.setTimeout(() => {
+          btn.textContent = prev
+          btn.disabled = false
+        }, 1200)
+      } catch (err) {
+        btn.textContent = prev
+        btn.disabled = false
+        toast(`Не удалось создать файл: ${err && err.message ? err.message : 'ошибка'}`, 'error')
+      }
+    })
+
+    card.appendChild(icon)
+    card.appendChild(info)
+    card.appendChild(btn)
+    return card
+  }
+
   function renderMessages() {
     els.messages.textContent = ''
     const messages = currentMessages()
 
     messages.forEach((msg) => {
       const isStreaming = state.streamingMessageId === msg.id
+      const rawContent = msg.content || ''
+      let displayContent = rawContent
+      let artifacts = []
+      if (msg.role === 'assistant' && !isStreaming && rawContent.includes('```file:')) {
+        const parsed = extractFileArtifacts(rawContent)
+        displayContent = parsed.text
+        artifacts = parsed.artifacts
+      }
       const wrap = document.createElement('div')
       wrap.className = `msg ${msg.role}${isStreaming ? ' streaming' : ''}`
       wrap.dataset.id = msg.id
@@ -929,17 +1230,25 @@
         wrap.appendChild(details)
       }
 
-      const hasContent = typeof msg.content === 'string' && msg.content.length > 0
+      const hasContent = typeof displayContent === 'string' && displayContent.length > 0
       const hasAttachments = Array.isArray(msg.attachments) && msg.attachments.length > 0
-      if (hasContent || isStreaming || !hasAttachments) {
+      const hasArtifacts = artifacts.length > 0
+      if (hasContent || isStreaming || (!hasAttachments && !hasArtifacts)) {
         const bubble = document.createElement('div')
         bubble.className = 'bubble'
         if (msg.role === 'assistant') {
-          bubble.innerHTML = window.renderMarkdown(msg.content || '')
+          bubble.innerHTML = window.renderMarkdown(displayContent)
         } else {
-          bubble.textContent = msg.content || ''
+          bubble.textContent = displayContent
         }
         wrap.appendChild(bubble)
+      }
+
+      if (hasArtifacts) {
+        const list = document.createElement('div')
+        list.className = 'artifacts-list'
+        artifacts.forEach((artifact) => list.appendChild(createArtifactCard(artifact)))
+        wrap.appendChild(list)
       }
 
       if (hasAttachments) {
@@ -1490,6 +1799,9 @@
 
   async function sendMessage() {
     if (state.isSending || state.addingFilesCount > 0) return
+    if ('Notification' in window && Notification.permission === 'default') {
+      requestNotifications()
+    }
     const text = els.input.value.trim()
     const attachments = state.pendingAttachments.slice()
     if (!text && attachments.length === 0) return
@@ -1580,6 +1892,7 @@
       if (state.activeId === conv.id) renderMessages()
       updateSendState()
 
+      notifyResponse(conv, result.content)
       if (state.settings.autoSpeak) {
         speakMessage(assistantMsg.id).catch((err) => {
           showError(err, 'tts')
@@ -1838,9 +2151,26 @@
 
   /* ---------------------------- Attachments & modes ---------------------------- */
 
-  const MAX_FILE_SIZE = 5 * 1024 * 1024
+  const MAX_FILE_SIZE = 8 * 1024 * 1024
   const MAX_TOTAL_SIZE = 10 * 1024 * 1024
   const MAX_FILES = 5
+
+  function guessMimeType(name, type) {
+    if (type) return type
+    const n = String(name || '').toLowerCase()
+    if (/\.(jpe?g)$/.test(n)) return 'image/jpeg'
+    if (/\.png$/.test(n)) return 'image/png'
+    if (/\.webp$/.test(n)) return 'image/webp'
+    if (/\.gif$/.test(n)) return 'image/gif'
+    if (/\.(heic|heif)$/.test(n)) return 'image/heic'
+    if (/\.pdf$/.test(n)) return 'application/pdf'
+    if (/\.txt$/.test(n)) return 'text/plain'
+    if (/\.csv$/.test(n)) return 'text/csv'
+    if (/\.json$/.test(n)) return 'application/json'
+    if (/\.html?$/.test(n)) return 'text/html'
+    if (/\.md$/.test(n)) return 'text/markdown'
+    return 'application/octet-stream'
+  }
 
   function formatFileSize(bytes) {
     const n = Number(bytes) || 0
@@ -1859,7 +2189,14 @@
     return /\.(txt|md|markdown|json|csv|tsv|xml|yaml|yml|toml|ini|cfg|conf|log|js|mjs|cjs|ts|tsx|jsx|css|scss|html|htm|py|java|c|cpp|h|hpp|cs|go|rs|rb|php|sh|bash|zsh|sql|env|gitignore)$/i.test(name)
   }
 
-  function readFileAsText(file) {
+  async function readFileAsText(file) {
+    if (typeof file.text === 'function') {
+      try {
+        return await file.text()
+      } catch {
+        // fallback to FileReader
+      }
+    }
     return new Promise((resolve, reject) => {
       const reader = new FileReader()
       reader.onload = () => resolve(String(reader.result || ''))
@@ -1868,13 +2205,28 @@
     })
   }
 
-  function readFileAsDataUrl(file) {
-    return new Promise((resolve, reject) => {
+  async function readFileAsBase64(file) {
+    if (typeof file.arrayBuffer === 'function') {
+      try {
+        const buffer = await file.arrayBuffer()
+        const bytes = new Uint8Array(buffer)
+        let binary = ''
+        const chunk = 0x8000
+        for (let i = 0; i < bytes.length; i += chunk) {
+          binary += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk))
+        }
+        return btoa(binary)
+      } catch {
+        // fallback to FileReader
+      }
+    }
+    const dataUrl = await new Promise((resolve, reject) => {
       const reader = new FileReader()
       reader.onload = () => resolve(String(reader.result || ''))
       reader.onerror = () => reject(reader.error || new Error('Не удалось прочитать файл'))
       reader.readAsDataURL(file)
     })
+    return dataUrl.includes(',') ? dataUrl.slice(dataUrl.indexOf(',') + 1) : dataUrl
   }
 
   function pendingTotalSize() {
@@ -1901,14 +2253,15 @@
         toast('Суммарный размер вложений превышает 10 МБ.', 'error')
         break
       }
-      const kind = (file.type || '').startsWith('image/') ? 'image' : isTextFile(file) ? 'text' : 'file'
+      const mime = guessMimeType(file.name, file.type)
+      const kind = mime.startsWith('image/') ? 'image' : isTextFile({ name: file.name, type: mime }) ? 'text' : 'file'
       const entry = {
         id: makeId(),
         name: file.name || 'файл',
-        type: file.type || '',
+        type: mime,
         size: file.size || 0,
         kind,
-        mimeType: file.type || 'application/octet-stream',
+        mimeType: mime,
       }
       try {
         if (kind === 'text') {
@@ -1916,13 +2269,13 @@
           if (text.length > 40000) text = `${text.slice(0, 40000)}\n…`
           entry.text = text
         } else {
-          const dataUrl = await readFileAsDataUrl(file)
-          entry.data = dataUrl.includes(',') ? dataUrl.slice(dataUrl.indexOf(',') + 1) : ''
+          entry.data = await readFileAsBase64(file)
           if (kind === 'image') entry.previewUrl = URL.createObjectURL(file)
         }
         state.pendingAttachments.push(entry)
-      } catch {
-        toast(`Не удалось прочитать файл «${file.name}».`, 'error')
+      } catch (err) {
+        console.warn('Attachment read failed', err)
+        toast(`Не удалось прочитать файл «${file.name}»${err && err.message ? `: ${err.message}` : ''}.`, 'error')
       }
       }
     } finally {
@@ -2029,6 +2382,81 @@
     if (input) input.click()
   }
 
+  /* ---------------------------- Notifications ---------------------------- */
+
+  function updateNotifyUI() {
+    if (!els.notifyBtn || !els.notifyText) return
+    if (!('Notification' in window)) {
+      els.notifyText.textContent = 'Уведомления не поддерживаются этим браузером.'
+      els.notifyBtn.classList.add('hidden')
+      return
+    }
+    if (Notification.permission === 'granted') {
+      els.notifyText.textContent = 'Уведомления включены: браузер сообщит, когда ИИ ответит.'
+      els.notifyBtn.textContent = 'Уведомления включены'
+      els.notifyBtn.disabled = true
+    } else if (Notification.permission === 'denied') {
+      els.notifyText.textContent = 'Уведомления запрещены в настройках браузера для этого сайта.'
+      els.notifyBtn.classList.add('hidden')
+    } else {
+      els.notifyText.textContent = 'Разреши уведомления, чтобы браузер сообщал, когда ИИ ответил.'
+      els.notifyBtn.textContent = 'Включить уведомления'
+      els.notifyBtn.disabled = false
+      els.notifyBtn.classList.remove('hidden')
+    }
+  }
+
+  async function requestNotifications() {
+    if (!('Notification' in window)) {
+      toast('Уведомления не поддерживаются этим браузером.', 'info')
+      updateNotifyUI()
+      return
+    }
+    if (Notification.permission === 'granted') {
+      updateNotifyUI()
+      return
+    }
+    if (Notification.permission === 'denied') {
+      toast('Уведомления запрещены в настройках браузера для этого сайта.', 'error')
+      updateNotifyUI()
+      return
+    }
+    try {
+      const permission = await Notification.requestPermission()
+      updateNotifyUI()
+      if (permission === 'granted') toast('Уведомления включены.', 'success')
+      else if (permission === 'denied') toast('Уведомления отключены в браузере.', 'info')
+    } catch {
+      // ignore
+    }
+  }
+
+  function notifyResponse(conv, content) {
+    if (!('Notification' in window) || Notification.permission !== 'granted') return
+    try {
+      let body = String(content || '').trim()
+      if (body.includes('```file:')) {
+        body = 'Файл готов — открой чат, чтобы скачать.'
+      } else {
+        body = body.replace(/[#*`_>\-]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 140)
+        if (!body) body = 'Ответ готов.'
+      }
+      const title = conv && conv.title && conv.title !== 'Новый чат' ? `ИИ ответил · ${conv.title}` : 'ИИ ответил'
+      const notification = new Notification(title, {
+        body,
+        icon: 'favicon.svg',
+        tag: 'voicechat-answer',
+        renotify: true,
+      })
+      notification.onclick = () => {
+        window.focus()
+        notification.close()
+      }
+    } catch {
+      // ignore notification errors
+    }
+  }
+
   /* ---------------------------- Events ---------------------------- */
 
   const settingInputs = [els.systemPrompt, els.localVoice, els.autoSpeak]
@@ -2067,6 +2495,7 @@
     tab.addEventListener('click', () => setAuthMode(tab.dataset.authMode))
   })
 
+  els.notifyBtn.addEventListener('click', requestNotifications)
   els.thinkingToggle.addEventListener('click', toggleThinkingMode)
   els.searchToggle.addEventListener('click', toggleWebSearchMode)
   els.galleryBtn.addEventListener('click', () => triggerFileInput(els.galleryInput))
@@ -2160,6 +2589,7 @@
   fillForm()
   initSpeechRecognition()
   setSidebarTab('settings')
+  updateNotifyUI()
   setModeButton(els.thinkingToggle, state.thinkingMode)
   setModeButton(els.searchToggle, state.webSearchMode)
   renderAttachments()
