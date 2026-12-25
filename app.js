@@ -5,19 +5,11 @@
   const SETTINGS_KEY = 'voicechat.settings.v1'
   const LOCAL_STATE_KEY = 'voicechat.state.v1'
   const AUTH_KEY = 'voicechat.auth.token'
-  const SETTINGS_VERSION = 2
+  const SETTINGS_VERSION = 3
 
   const DEFAULT_SETTINGS = {
     settingsVersion: SETTINGS_VERSION,
-    llmBaseUrl: '',
-    llmApiKey: '',
-    llmModel: '',
     systemPrompt: '',
-    ttsProvider: 'local',
-    ttsEndpoint: '',
-    ttsApiKey: '',
-    ttsVoiceId: '',
-    ttsModel: '',
     localVoiceURI: '',
     autoSpeak: false,
   }
@@ -41,20 +33,7 @@
     chatsList: $('chats-list'),
     chatsNote: $('chats-note'),
     newChatBtn: $('new-chat-btn'),
-    llmBaseUrl: $('llmBaseUrl'),
-    llmApiKey: $('llmApiKey'),
-    llmModel: $('llmModel'),
     systemPrompt: $('systemPrompt'),
-    ttsProvider: $('ttsProvider'),
-    ttsEndpointField: $('ttsEndpointField'),
-    ttsEndpoint: $('ttsEndpoint'),
-    ttsKeyField: $('ttsKeyField'),
-    ttsApiKey: $('ttsApiKey'),
-    ttsVoiceField: $('ttsVoiceField'),
-    ttsVoiceId: $('ttsVoiceId'),
-    ttsModel: $('ttsModel'),
-    ttsModelField: $('ttsModelField'),
-    voiceHint: $('voice-hint'),
     localVoiceField: $('localVoiceField'),
     localVoice: $('localVoice'),
     localVoiceHint: $('localVoiceHint'),
@@ -127,10 +106,13 @@
       if (!raw) return { ...DEFAULT_SETTINGS }
       const parsed = JSON.parse(raw)
       if (!parsed || typeof parsed !== 'object') return { ...DEFAULT_SETTINGS }
-      const merged = { ...DEFAULT_SETTINGS, ...parsed }
+      const merged = {
+        settingsVersion: SETTINGS_VERSION,
+        systemPrompt: typeof parsed.systemPrompt === 'string' ? parsed.systemPrompt : '',
+        localVoiceURI: typeof parsed.localVoiceURI === 'string' ? parsed.localVoiceURI : '',
+        autoSpeak: Number(parsed.settingsVersion) >= 2 ? Boolean(parsed.autoSpeak) : false,
+      }
       if (parsed.settingsVersion !== SETTINGS_VERSION) {
-        merged.autoSpeak = false
-        merged.settingsVersion = SETTINGS_VERSION
         try {
           localStorage.setItem(SETTINGS_KEY, JSON.stringify(merged))
         } catch {
@@ -378,10 +360,10 @@
           : null
     if (cloud.settings && typeof cloud.settings === 'object') {
       state.settings = {
-        ...DEFAULT_SETTINGS,
-        ...cloud.settings,
         settingsVersion: SETTINGS_VERSION,
-        autoSpeak: Boolean(cloud.settings.autoSpeak),
+        systemPrompt: typeof cloud.settings.systemPrompt === 'string' ? cloud.settings.systemPrompt : '',
+        localVoiceURI: typeof cloud.settings.localVoiceURI === 'string' ? cloud.settings.localVoiceURI : '',
+        autoSpeak: Number(cloud.settings.settingsVersion) >= 2 ? Boolean(cloud.settings.autoSpeak) : false,
       }
       saveSettings()
     }
@@ -477,33 +459,16 @@
 
   function fillForm() {
     const s = state.settings
-    els.llmBaseUrl.value = s.llmBaseUrl || ''
-    els.llmApiKey.value = s.llmApiKey || ''
-    els.llmModel.value = s.llmModel || ''
     els.systemPrompt.value = s.systemPrompt || ''
-    els.ttsProvider.value = s.ttsProvider || 'local'
-    els.ttsEndpoint.value = s.ttsEndpoint || ''
-    els.ttsApiKey.value = s.ttsApiKey || ''
-    els.ttsVoiceId.value = s.ttsVoiceId || ''
-    els.ttsModel.value = s.ttsModel || ''
     populateLocalVoices()
     els.localVoice.value = s.localVoiceURI || ''
     els.autoSpeak.checked = Boolean(s.autoSpeak)
-    updateProviderFields()
   }
 
   function readForm() {
     state.settings = {
       settingsVersion: SETTINGS_VERSION,
-      llmBaseUrl: els.llmBaseUrl.value.trim(),
-      llmApiKey: els.llmApiKey.value.trim(),
-      llmModel: els.llmModel.value.trim(),
       systemPrompt: els.systemPrompt.value,
-      ttsProvider: els.ttsProvider.value,
-      ttsEndpoint: els.ttsEndpoint.value.trim(),
-      ttsApiKey: els.ttsApiKey.value.trim(),
-      ttsVoiceId: els.ttsVoiceId.value.trim(),
-      ttsModel: els.ttsModel.value.trim(),
       localVoiceURI: els.localVoice.value,
       autoSpeak: els.autoSpeak.checked,
     }
@@ -530,7 +495,6 @@
 
   function onSettingChange() {
     readForm()
-    updateProviderFields()
     markSaved()
     scheduleCloudSave()
   }
@@ -572,27 +536,6 @@
     }
   }
 
-  function updateProviderFields() {
-    const provider = els.ttsProvider.value
-    const isLocal = provider === 'local'
-    els.ttsEndpointField.classList.toggle('hidden', provider !== 'custom')
-    els.localVoiceField.classList.toggle('hidden', !isLocal)
-    els.ttsKeyField.classList.toggle('hidden', isLocal)
-    els.ttsVoiceField.classList.toggle('hidden', isLocal)
-    els.ttsModelField.classList.toggle('hidden', isLocal)
-
-    if (provider === 'elevenlabs') {
-      els.voiceHint.textContent = 'Голос из библиотеки ElevenLabs (voice_id).'
-      els.ttsModel.placeholder = 'eleven_multilingual_v2'
-    } else if (provider === 'fish') {
-      els.voiceHint.textContent = 'reference_id голоса из Fish Audio.'
-      els.ttsModel.placeholder = 'speech-1.5 (необязательно)'
-    } else if (provider === 'custom') {
-      els.voiceHint.textContent = 'Голос, который принимает ваш TTS endpoint (поле voice).'
-      els.ttsModel.placeholder = 'tts-1'
-    }
-  }
-
   function isMobile() {
     return window.matchMedia('(max-width: 960px)').matches
   }
@@ -601,7 +544,7 @@
     if (tab === 'settings' || tab === 'chats') setSidebarTab(tab)
     els.app.classList.add('settings-open')
     if (isMobile() && state.sidebarTab === 'settings') {
-      window.setTimeout(() => els.llmBaseUrl.focus(), 260)
+      window.setTimeout(() => els.systemPrompt.focus(), 260)
     }
   }
 
@@ -1078,7 +1021,7 @@
       }
       if (err instanceof TypeError) {
         throw new AppError(
-          'Сетевая ошибка или запрос заблокирован CORS. Проверь URL и интернет. Если ключ верный, но запрос не проходит — API, скорее всего, не разрешает вызовы из браузера (CORS): используй endpoint с поддержкой CORS или свой CORS-прокси.',
+          'Сетевая ошибка или запрос заблокирован CORS. Проверь подключение к интернету и попробуй ещё раз.',
           { kind: _kind, cors: true }
         )
       }
@@ -1162,26 +1105,6 @@
 
   async function requestLLM(history) {
     const s = state.settings
-    const baseUrl = s.llmBaseUrl.trim()
-    const model = s.llmModel.trim()
-
-    if (!baseUrl) {
-      throw new AppError('Укажи Base URL для LLM в настройках.', { kind: 'config' })
-    }
-    if (!model) {
-      throw new AppError('Укажи название модели LLM в настройках.', { kind: 'config' })
-    }
-
-    let url
-    try {
-      url = buildChatUrl(baseUrl)
-      new URL(url)
-    } catch {
-      throw new AppError('Base URL для LLM указан некорректно. Пример: https://openrouter.ai/api/v1', {
-        kind: 'config',
-      })
-    }
-
     const messages = []
     if (s.systemPrompt.trim()) {
       messages.push({ role: 'system', content: s.systemPrompt.trim() })
@@ -1190,46 +1113,35 @@
       messages.push({ role: m.role, content: m.content })
     })
 
-    const headers = { 'Content-Type': 'application/json' }
-    if (s.llmApiKey.trim()) {
-      headers.Authorization = `Bearer ${s.llmApiKey.trim()}`
-    }
+    const headers = { 'Content-Type': 'application/json', Accept: 'application/json' }
+    if (state.authToken) headers.Authorization = `Bearer ${state.authToken}`
 
     const resp = await fetchWithTimeout(
-      url,
+      `${API_BASE}/api/chat`,
       {
         method: 'POST',
         headers,
-        body: JSON.stringify({
-          model,
-          messages,
-          stream: false,
-        }),
+        body: JSON.stringify({ messages }),
         _kind: 'llm',
       },
       120000
     )
 
-    if (!resp.ok) {
-      await parseErrorResponse(resp, 'llm')
-    }
-
-    let data
+    let data = null
     try {
       data = await resp.json()
     } catch {
-      throw new AppError('LLM вернул ответ не в формате JSON. Проверь, что Base URL ведёт на OpenAI-совместимый API.', {
-        kind: 'llm',
-      })
+      data = null
     }
 
-    const content = extractAssistantContent(data)
+    if (!resp.ok) {
+      const message = (data && typeof data.error === 'string' && data.error) || `Сервер ИИ вернул ошибку ${resp.status}.`
+      throw new AppError(message, { kind: 'llm', status: resp.status })
+    }
+
+    const content = data && typeof data.content === 'string' ? data.content.trim() : ''
     if (!content) {
-      const detail = extractApiMessage(data)
-      throw new AppError(
-        `LLM вернул пустой ответ.${detail ? ` Детали: ${detail}` : ' Проверь модель и Base URL.'}`,
-        { kind: 'llm' }
-      )
+      throw new AppError('Сервер ИИ вернул пустой ответ. Попробуй ещё раз.', { kind: 'llm' })
     }
     return content
   }
@@ -1282,141 +1194,6 @@
   }
 
   /* ---------------------------- TTS ---------------------------- */
-
-  function validateTtsSettings() {
-    const s = state.settings
-    const provider = s.ttsProvider
-    if (provider === 'local') {
-      if (!('speechSynthesis' in window)) {
-        throw new AppError('Локальная озвучка не поддерживается этим браузером (нет Web Speech API speechSynthesis).', {
-          kind: 'tts',
-        })
-      }
-      return
-    }
-    if (!s.ttsVoiceId.trim()) {
-      throw new AppError('Не указан Voice ID для TTS. Открой настройки и заполни поле Voice ID.', { kind: 'config' })
-    }
-    if (provider === 'custom') {
-      if (!s.ttsEndpoint.trim()) {
-        throw new AppError('Не указан TTS Endpoint URL. Открой настройки и заполни адрес TTS.', { kind: 'config' })
-      }
-      return
-    }
-    if (!s.ttsApiKey.trim()) {
-      throw new AppError(
-        `Не указан API-ключ для TTS (${provider === 'elevenlabs' ? 'ElevenLabs' : 'Fish Audio'}). Открой настройки и заполни ключ.`,
-        { kind: 'config' }
-      )
-    }
-  }
-
-  function base64ToBlob(base64, mime) {
-    const binary = atob(base64)
-    const bytes = new Uint8Array(binary.length)
-    for (let i = 0; i < binary.length; i += 1) {
-      bytes[i] = binary.charCodeAt(i)
-    }
-    return new Blob([bytes], { type: mime || 'audio/mpeg' })
-  }
-
-  async function requestTTS(text) {
-    validateTtsSettings()
-    const s = state.settings
-    const provider = s.ttsProvider
-    const model = s.ttsModel.trim()
-
-    let url
-    let headers = {}
-    let body
-
-    if (provider === 'elevenlabs') {
-      url = `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(s.ttsVoiceId.trim())}?output_format=mp3_44100_128`
-      headers = {
-        'Content-Type': 'application/json',
-        'xi-api-key': s.ttsApiKey.trim(),
-      }
-      body = {
-        text,
-        model_id: model || 'eleven_multilingual_v2',
-      }
-    } else if (provider === 'fish') {
-      url = 'https://api.fish.audio/v1/tts'
-      headers = {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${s.ttsApiKey.trim()}`,
-      }
-      body = {
-        text,
-        reference_id: s.ttsVoiceId.trim(),
-        format: 'mp3',
-      }
-      if (model) body.model = model
-    } else {
-      try {
-        url = buildCustomTtsUrl(s.ttsEndpoint)
-        new URL(url)
-      } catch {
-        throw new AppError('TTS Endpoint URL указан некорректно. Пример: https://api.openai.com/v1/audio/speech', {
-          kind: 'config',
-        })
-      }
-      headers = { 'Content-Type': 'application/json' }
-      if (s.ttsApiKey.trim()) {
-        headers.Authorization = `Bearer ${s.ttsApiKey.trim()}`
-      }
-      body = {
-        model: model || 'tts-1',
-        input: text,
-        voice: s.ttsVoiceId.trim(),
-        response_format: 'mp3',
-      }
-    }
-
-    const resp = await fetchWithTimeout(
-      url,
-      {
-        method: 'POST',
-        headers,
-        body: JSON.stringify(body),
-        _kind: 'tts',
-      },
-      90000
-    )
-
-    if (!resp.ok) {
-      await parseErrorResponse(resp, 'tts')
-    }
-
-    const contentType = (resp.headers.get('content-type') || '').toLowerCase()
-    if (contentType.includes('application/json')) {
-      const textBody = await resp.text()
-      let parsed
-      try {
-        parsed = JSON.parse(textBody)
-      } catch {
-        throw new AppError('TTS вернул JSON вместо аудио.', { kind: 'tts' })
-      }
-      const maybeAudio =
-        (parsed && typeof parsed.audio === 'string' && parsed.audio) ||
-        (parsed && parsed.data && typeof parsed.data === 'string' && parsed.data) ||
-        (parsed && parsed.data && typeof parsed.data.audio === 'string' && parsed.data.audio) ||
-        ''
-      if (maybeAudio) {
-        const clean = maybeAudio.replace(/^data:audio\/[^;]+;base64,/, '')
-        return base64ToBlob(clean, 'audio/mpeg')
-      }
-      const detail = extractApiMessage(parsed) || textBody.slice(0, 250)
-      throw new AppError(`TTS вернул JSON вместо аудио.${detail ? ` Детали: ${detail}` : ''}`, { kind: 'tts' })
-    }
-
-    const buffer = await resp.arrayBuffer()
-    if (!buffer || buffer.byteLength === 0) {
-      throw new AppError('TTS вернул пустой аудиофайл.', { kind: 'tts' })
-    }
-    const mime = contentType.startsWith('audio/') ? contentType.split(';')[0] : 'audio/mpeg'
-    return new Blob([buffer], { type: mime })
-  }
 
   function stopAudio() {
     els.audio.pause()
@@ -1491,65 +1268,10 @@
     })
   }
 
-  async function playAudioForMessage(id, blobUrl) {
-    stopAudio()
-    state.playingId = id
-    els.audio.src = blobUrl
-    els.audio.onended = () => {
-      state.playingId = null
-      updateReplayButtons()
-    }
-    els.audio.onerror = () => {
-      state.playingId = null
-      updateReplayButtons()
-      toast('Не удалось воспроизвести аудио. Возможно, формат не поддерживается браузером.', 'error')
-    }
-    updateReplayButtons()
-    try {
-      await els.audio.play()
-    } catch (err) {
-      if (err && err.name === 'NotAllowedError') {
-        state.playingId = null
-        updateReplayButtons()
-        toast('Браузер заблокировал автозапуск звука. Нажми «Повторить» на сообщении ИИ.', 'info')
-      } else {
-        state.playingId = null
-        updateReplayButtons()
-        throw err
-      }
-    }
-  }
-
   async function speakMessage(id) {
     const msg = currentMessages().find((m) => m.id === id && m.role === 'assistant')
     if (!msg) return
-
-    if (state.settings.ttsProvider === 'local') {
-      await speakLocal(msg.content, id)
-      return
-    }
-
-    if (state.audioCache.has(id)) {
-      await playAudioForMessage(id, state.audioCache.get(id))
-      return
-    }
-
-    if (state.loadingAudioId) return
-    state.loadingAudioId = id
-    updateReplayButtons()
-
-    try {
-      const blob = await requestTTS(msg.content)
-      const url = URL.createObjectURL(blob)
-      state.audioCache.set(id, url)
-      state.loadingAudioId = null
-      updateReplayButtons()
-      await playAudioForMessage(id, url)
-    } catch (err) {
-      state.loadingAudioId = null
-      updateReplayButtons()
-      throw err
-    }
+    await speakLocal(msg.content, id)
   }
 
   /* ---------------------------- Voice input ---------------------------- */
@@ -1661,19 +1383,7 @@
 
   /* ---------------------------- Events ---------------------------- */
 
-  const settingInputs = [
-    els.llmBaseUrl,
-    els.llmApiKey,
-    els.llmModel,
-    els.systemPrompt,
-    els.ttsProvider,
-    els.ttsEndpoint,
-    els.ttsApiKey,
-    els.ttsVoiceId,
-    els.ttsModel,
-    els.localVoice,
-    els.autoSpeak,
-  ]
+  const settingInputs = [els.systemPrompt, els.localVoice, els.autoSpeak]
   settingInputs.forEach((input) => {
     input.addEventListener('input', onSettingChange)
     input.addEventListener('change', onSettingChange)
