@@ -211,6 +211,118 @@ async function handleMe(request, env) {
   return json({ ok: true, user: { username } }, 200, request);
 }
 
+
+async function handleChat(request, env) {
+  const body = await readJson(request);
+  if (!body) return error('Некорректный JSON в запросе.', 400, request);
+
+  if (!Array.isArray(body.messages)) {
+    return error('Поле messages должно быть массивом.', 400, request);
+  }
+  if (body.messages.length === 0 || body.messages.length > 40) {
+    return error('Слишком много сообщений в запросе (максимум 40).', 400, request);
+  }
+
+  const messages = [];
+  let totalChars = 0;
+  for (const m of body.messages) {
+    if (!m || typeof m !== 'object') return error('Некорректное сообщение.', 400, request);
+    if (!['system', 'user', 'assistant'].includes(m.role)) {
+      return error('Недопустимая роль сообщения.', 400, request);
+    }
+    if (typeof m.content !== 'string') return error('Текст сообщения должен быть строкой.', 400, request);
+    const content = m.content.slice(0, 8000);
+    totalChars += content.length;
+    if (totalChars > 40000) return error('Слишком длинная история сообщений (максимум ~40 000 символов).', 400, request);
+    messages.push({ role: m.role, content });
+  }
+  if (!messages.some((m) => m.role === 'user')) {
+    return error('Нужно хотя бы одно сообщение пользователя.', 400, request);
+  }
+
+  if (!env.GEMINI_API_KEY) {
+    return error('Серверный ключ Gemini не настроен. Обратись к администратору сайта.', 500, request);
+  }
+
+  const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
+  const hour = Math.floor(Date.now() / 3600000);
+  const rateKey = `rate:${ip}:${hour}`;
+  let used = 0;
+  try {
+    const raw = await env.KV.get(rateKey);
+    used = raw ? Number(raw) || 0 : 0;
+  } catch {
+    used = 0;
+  }
+  if (used >= 60) {
+    return error('Слишком много запросов к ИИ. Попробуй через некоторое время.', 429, request);
+  }
+  try {
+    await env.KV.put(rateKey, String(used + 1), { expirationTtl: 3700 });
+  } catch {
+    // rate limiting is best-effort
+  }
+
+  const model = env.GEMINI_MODEL || 'gemini-3.1-flash-lite';
+  let resp;
+  try {
+    resp = await fetch('https://generativelanguage.googleapis.com/v1beta/openai/chat/completions', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${env.GEMINI_API_KEY}`,
+      },
+      body: JSON.stringify({ model, messages, stream: false }),
+    });
+  } catch (err) {
+    return error('Не удалось связаться с Gemini API.', 502, request);
+  }
+
+  let data = null;
+  try {
+    const rawText = await resp.text();
+    data = rawText ? JSON.parse(rawText) : null;
+  } catch {
+    data = null;
+  }
+
+  if (!resp.ok) {
+    const detail = extractErrorMessage(data);
+    if (resp.status === 401 || resp.status === 403) {
+      return error(`Серверный ключ Gemini отклонён (${resp.status}).${detail ? ` ${detail}` : ''}`, 502, request);
+    }
+    if (resp.status === 429) {
+      return error(`Лимит Gemini исчерпан (429).${detail ? ` ${detail}` : ''} Попробуй позже.`, 429, request);
+    }
+    return error(`Gemini API вернул ошибку ${resp.status}.${detail ? ` ${detail}` : ''}`, 502, request);
+  }
+
+  const choice = data && data.choices && data.choices[0];
+  let content = '';
+  if (choice && choice.message) {
+    if (typeof choice.message.content === 'string') {
+      content = choice.message.content;
+    } else if (Array.isArray(choice.message.content)) {
+      content = choice.message.content
+        .map((part) => (part && typeof part.text === 'string' ? part.text : ''))
+        .join('');
+    }
+  }
+  content = (content || '').trim();
+  if (!content) return error('Gemini вернул пустой ответ.', 502, request);
+  return json({ ok: true, content, model }, 200, request);
+}
+
+function extractErrorMessage(data) {
+  if (!data) return '';
+  if (typeof data === 'string') return data.slice(0, 200);
+  const err = data.error;
+  if (typeof err === 'string') return err.slice(0, 200);
+  if (err && typeof err === 'object' && typeof err.message === 'string') return err.message.slice(0, 200);
+  if (typeof data.message === 'string') return data.message.slice(0, 200);
+  return '';
+}
+
 async function handleGetState(request, env) {
   const auth = await getAuth(request, env);
   if (!auth) return error('Требуется вход.', 401, request);
@@ -283,6 +395,11 @@ export default {
       if (path === '/api/me') {
         if (request.method !== 'GET') return error('Method not allowed', 405, request);
         return await handleMe(request, env);
+      }
+
+      if (path === '/api/chat') {
+        if (request.method !== 'POST') return error('Method not allowed', 405, request);
+        return await handleChat(request, env);
       }
 
       if (path === '/api/state') {

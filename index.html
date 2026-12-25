@@ -44,45 +44,16 @@
 
         <div class="sidebar-scroll" id="panel-settings">
           <section class="settings-section">
-            <div class="section-title"><span>01</span> LLM</div>
+            <div class="section-title"><span>01</span> ИИ</div>
 
-            <label class="field">
-              <span>Base URL <small>OpenAI-совместимый</small></span>
-              <input
-                id="llmBaseUrl"
-                type="url"
-                inputmode="url"
-                autocomplete="off"
-                spellcheck="false"
-                placeholder="https://openrouter.ai/api/v1"
-              />
-              <em>К адресу добавится <code>/chat/completions</code>, если его нет.</em>
-            </label>
-
-            <label class="field">
-              <span>API-ключ</span>
-              <div class="secret-wrap">
-                <input
-                  id="llmApiKey"
-                  type="password"
-                  autocomplete="off"
-                  spellcheck="false"
-                  placeholder="sk-..."
-                />
-                <button class="reveal-btn" type="button" data-reveal="llmApiKey" aria-label="Показать ключ">Показать</button>
+            <div class="server-model-card">
+              <div>
+                <span class="server-model-label">Модель</span>
+                <div class="server-model-name">gemini-3.1-flash-lite</div>
               </div>
-            </label>
-
-            <label class="field">
-              <span>Модель</span>
-              <input
-                id="llmModel"
-                type="text"
-                autocomplete="off"
-                spellcheck="false"
-                placeholder="openai/gpt-4o-mini"
-              />
-            </label>
+              <span class="server-pill">Сервер</span>
+            </div>
+            <em class="model-note">Ключ Gemini хранится в секретах Cloudflare и недоступен из браузера. Свой API-ключ вводить не нужно.</em>
 
             <label class="field">
               <span>System Prompt <small>характер и стиль общения</small></span>
@@ -95,17 +66,16 @@
           </section>
 
           <section class="settings-section">
-            <div class="section-title"><span>02</span> Озвучка (TTS)</div>
+            <div class="section-title"><span>02</span> Озвучка</div>
 
-            <label class="field">
-              <span>Провайдер</span>
-              <select id="ttsProvider">
-                <option value="local">Локально на смартфоне (Web Speech API)</option>
-                <option value="elevenlabs">ElevenLabs</option>
-                <option value="fish">Fish Audio</option>
-                <option value="custom">Кастомный OpenAI-совместимый</option>
-              </select>
-            </label>
+            <div class="server-model-card">
+              <div>
+                <span class="server-model-label">Провайдер</span>
+                <div class="server-model-name">Web Speech API</div>
+              </div>
+              <span class="server-pill">Локально</span>
+            </div>
+            <em class="model-note">Озвучка работает на устройстве, без API-ключей и отправки текста на сторонний TTS-сервер.</em>
 
             <label class="field" id="localVoiceField">
               <span>Голос устройства <small>Web Speech API</small></span>
@@ -114,61 +84,11 @@
               </select>
               <em id="localVoiceHint">Используются голоса, установленные в системе смартфона.</em>
             </label>
-
-            <label class="field" id="ttsEndpointField">
-              <span>TTS Endpoint URL</span>
-              <input
-                id="ttsEndpoint"
-                type="url"
-                inputmode="url"
-                autocomplete="off"
-                spellcheck="false"
-                placeholder="https://api.openai.com/v1/audio/speech"
-              />
-              <em>Полный адрес или база: при необходимости добавится <code>/audio/speech</code>.</em>
-            </label>
-
-            <label class="field" id="ttsKeyField">
-              <span>API-ключ TTS</span>
-              <div class="secret-wrap">
-                <input
-                  id="ttsApiKey"
-                  type="password"
-                  autocomplete="off"
-                  spellcheck="false"
-                  placeholder="Ключ выбранного TTS-провайдера"
-                />
-                <button class="reveal-btn" type="button" data-reveal="ttsApiKey" aria-label="Показать ключ">Показать</button>
-              </div>
-            </label>
-
-            <label class="field" id="ttsVoiceField">
-              <span>Voice ID</span>
-              <input
-                id="ttsVoiceId"
-                type="text"
-                autocomplete="off"
-                spellcheck="false"
-                placeholder="ID или reference_id голоса"
-              />
-              <em id="voice-hint">Голос из библиотеки ElevenLabs (voice_id).</em>
-            </label>
-
-            <label class="field" id="ttsModelField">
-              <span>Модель TTS <small>необязательно</small></span>
-              <input
-                id="ttsModel"
-                type="text"
-                autocomplete="off"
-                spellcheck="false"
-                placeholder="tts-1"
-              />
-            </label>
           </section>
 
           <div class="settings-note">
-            Ключи и настройки хранятся в <code>localStorage</code> браузера. Если ты вошёл в аккаунт — чаты и настройки
-            также синхронизируются с сервером.
+            API-ключи не нужны: ИИ работает через сервер, озвучка — локально на устройстве. Настройки и чаты
+            сохраняются в аккаунте, а для гостя — в этой сессии.
           </div>
         </div>
 
@@ -231,11 +151,11 @@
             </div>
             <h1>Голосовой чат с нейросетью</h1>
             <p>
-              Заполни настройки слева: адрес и ключ LLM, модель и TTS-провайдера. Потом пиши текстом или нажми на
-              микрофон. Войдёшь в аккаунт — чаты и настройки будут сохраняться на сервере.
+              ИИ уже подключён на сервере — просто напиши сообщение или нажми на микрофон. Войдёшь в аккаунт — чаты и
+              настройки будут сохраняться на сервере.
             </p>
             <div class="welcome-hints">
-              <span>Ключи только в localStorage</span>
+              <span>Без API-ключей</span>
               <span>Enter — отправить</span>
               <span>Shift + Enter — новая строка</span>
             </div>

@@ -1458,3 +1458,58 @@ a {
     width: 35px;
   }
 }
+
+.server-model-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 13px 14px;
+  border: 2px solid #141414;
+  background: var(--card);
+  margin-bottom: 10px;
+}
+
+.server-model-label {
+  display: block;
+  font-family: var(--mono);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--faint);
+  margin-bottom: 4px;
+}
+
+.server-model-name {
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  font-family: var(--mono);
+}
+
+.server-pill {
+  flex: none;
+  font-family: var(--mono);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  padding: 5px 8px;
+  border: 2px solid #141414;
+  background: var(--accent);
+  color: #fff;
+}
+
+.model-note {
+  display: block;
+  font-style: normal;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--faint);
+  margin-bottom: 16px;
+}
+
+#panel-settings .settings-section .field {
+  margin-top: 10px;
+}
