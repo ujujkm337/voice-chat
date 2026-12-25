@@ -6,7 +6,7 @@
     <meta name="theme-color" content="#f2efe7" />
     <meta
       name="description"
-      content="Голосовой чат с нейросетью: свои API-ключи, текст или голос, озвучка ответов через TTS."
+      content="Голосовой чат с нейросетью: свои API-ключи, текст или голос, озвучка ответов через TTS, аккаунт и облачное сохранение чатов."
     />
     <title>Voice Chat — ai.703070.xyz</title>
     <link rel="icon" type="image/svg+xml" href="favicon.svg" />
@@ -22,18 +22,27 @@
     <div class="app" id="app">
       <div class="backdrop" id="backdrop" aria-hidden="true"></div>
 
-      <aside class="sidebar" id="sidebar" aria-label="Настройки">
+      <aside class="sidebar" id="sidebar" aria-label="Настройки и чаты">
         <div class="sidebar-head">
           <div>
-            <div class="brand-small">703070.xyz <span style="color:#e8442a">ai</span></div>
-            <div class="saved-badge" id="saved-badge">Сохраняется в этом браузере</div>
+            <div class="brand-small">703070.xyz <span class="accent">ai</span></div>
+            <div class="saved-badge" id="saved-badge">Локально в этой сессии</div>
           </div>
-          <button class="icon-btn close-sidebar" id="close-settings" type="button" aria-label="Закрыть настройки">
+          <button class="icon-btn close-sidebar" id="close-settings" type="button" aria-label="Закрыть панель">
             <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
           </button>
         </div>
 
-        <div class="sidebar-scroll">
+        <div class="sidebar-tabs" role="tablist" aria-label="Разделы панели">
+          <button class="sidebar-tab active" id="tab-settings" type="button" role="tab" aria-selected="true" data-tab="settings">
+            Настройки
+          </button>
+          <button class="sidebar-tab" id="tab-chats" type="button" role="tab" aria-selected="false" data-tab="chats">
+            Чаты <span class="count-pill" id="chats-count">0</span>
+          </button>
+        </div>
+
+        <div class="sidebar-scroll" id="panel-settings">
           <section class="settings-section">
             <div class="section-title"><span>01</span> LLM</div>
 
@@ -142,7 +151,7 @@
                 spellcheck="false"
                 placeholder="ID или reference_id голоса"
               />
-              <em id="voice-hint">Голос из библиотеки ElevenLabs.</em>
+              <em id="voice-hint">Голос из библиотеки ElevenLabs (voice_id).</em>
             </label>
 
             <label class="field" id="ttsModelField">
@@ -158,8 +167,19 @@
           </section>
 
           <div class="settings-note">
-            Ключи и настройки хранятся только в <code>localStorage</code> этого браузера и никуда не отправляются, кроме
-            выбранных тобой API.
+            Ключи и настройки хранятся в <code>localStorage</code> браузера. Если ты вошёл в аккаунт — чаты и настройки
+            также синхронизируются с сервером.
+          </div>
+        </div>
+
+        <div class="sidebar-scroll hidden" id="panel-chats">
+          <button class="btn primary new-chat-btn" id="new-chat-btn" type="button">
+            <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="M12 5v14M5 12h14" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>
+            Новый чат
+          </button>
+          <div class="chats-list" id="chats-list"></div>
+          <div class="settings-note" id="chats-note">
+            Войди в аккаунт, чтобы история чатов сохранялась на сервере и была доступна с других устройств.
           </div>
         </div>
       </aside>
@@ -167,14 +187,14 @@
       <main class="main">
         <header class="topbar">
           <div class="topbar-left">
-            <button class="icon-btn settings-toggle" id="open-settings" type="button" aria-label="Открыть настройки">
+            <button class="icon-btn settings-toggle" id="open-settings" type="button" aria-label="Открыть настройки и чаты">
               <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10M16 4v6M8 14v6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
             </button>
             <div class="brand">
               <span class="brand-mark" aria-hidden="true">
                 <svg viewBox="0 0 40 40" width="34" height="34">
-                  <rect width="40" height="40" rx="11" fill="#ff5a36" />
-                  <path d="M15 12h5.2v6.3c1-1.4 2.6-2.2 4.8-2.2 3.8 0 6.3 2.8 6.3 7.4V28h-5v-4.1c0-2-.8-3.2-2.5-3.2-1.8 0-2.8 1.2-2.8 3.3V28H15V12Z" fill="#0c0e11" />
+                  <rect width="40" height="40" rx="2" fill="#e8442a" />
+                  <path d="M15 12h5.2v6.3c1-1.4 2.6-2.2 4.8-2.2 3.8 0 6.3 2.8 6.3 7.4V28h-5v-4.1c0-2-.8-3.2-2.5-3.2-1.8 0-2.8 1.2-2.8 3.3V28H15V12Z" fill="#f2efe7" />
                 </svg>
               </span>
               <div>
@@ -190,10 +210,14 @@
               <span class="switch-track"><span class="switch-thumb"></span></span>
               <span class="switch-label">Автоозвучка</span>
             </label>
-            <button class="btn ghost" id="clear-chat" type="button" title="Очистить историю чата">
+            <button class="btn ghost icon-only-mobile" id="clear-chat" type="button" title="Очистить текущий чат">
               <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
               <span>Очистить</span>
             </button>
+            <span class="account-sep" aria-hidden="true"></span>
+            <button class="btn ghost account-btn" id="account-btn" type="button">Войти</button>
+            <span class="user-chip hidden" id="user-chip"></span>
+            <button class="btn ghost hidden" id="logout-btn" type="button">Выйти</button>
           </div>
         </header>
 
@@ -206,14 +230,17 @@
             <h1>Голосовой чат с нейросетью</h1>
             <p>
               Заполни настройки слева: адрес и ключ LLM, модель и TTS-провайдера. Потом пиши текстом или нажми на
-              микрофон — ответы ИИ можно озвучивать автоматически.
+              микрофон. Войдёшь в аккаунт — чаты и настройки будут сохраняться на сервере.
             </p>
             <div class="welcome-hints">
               <span>Ключи только в localStorage</span>
               <span>Enter — отправить</span>
               <span>Shift + Enter — новая строка</span>
             </div>
-            <button class="btn primary" id="welcome-settings" type="button">Открыть настройки</button>
+            <div class="welcome-actions">
+              <button class="btn primary" id="welcome-settings" type="button">Открыть настройки</button>
+              <button class="btn ghost" id="welcome-auth" type="button">Войти или создать аккаунт</button>
+            </div>
           </div>
           <div class="messages" id="messages"></div>
         </div>
@@ -236,6 +263,48 @@
           <div class="composer-note" id="composer-note">Голосовой ввод использует Web Speech API браузера</div>
         </div>
       </main>
+    </div>
+
+    <div class="modal hidden" id="auth-modal" role="dialog" aria-modal="true" aria-labelledby="auth-title">
+      <div class="modal-backdrop" id="auth-backdrop"></div>
+      <div class="modal-card">
+        <div class="modal-head">
+          <div>
+            <div class="modal-eyebrow">АККАУНТ · AI.703070.XYZ</div>
+            <h2 id="auth-title">Вход</h2>
+          </div>
+          <button class="icon-btn" id="auth-close" type="button" aria-label="Закрыть">
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+          </button>
+        </div>
+
+        <div class="auth-tabs" role="tablist">
+          <button class="auth-tab active" type="button" data-auth-mode="login" role="tab" aria-selected="true">Вход</button>
+          <button class="auth-tab" type="button" data-auth-mode="register" role="tab" aria-selected="false">Регистрация</button>
+        </div>
+
+        <form id="auth-form" novalidate>
+          <label class="field">
+            <span>Логин</span>
+            <input id="auth-username" type="text" autocomplete="username" spellcheck="false" placeholder="от 3 до 24 символов: a-z, 0-9, _" />
+          </label>
+          <label class="field">
+            <span>Пароль</span>
+            <input id="auth-password" type="password" autocomplete="current-password" placeholder="минимум 6 символов" />
+          </label>
+          <label class="field hidden" id="auth-confirm-field">
+            <span>Повтори пароль</span>
+            <input id="auth-confirm" type="password" autocomplete="new-password" placeholder="ещё раз" />
+          </label>
+          <div class="auth-error hidden" id="auth-error" role="alert"></div>
+          <button class="btn primary auth-submit" id="auth-submit" type="submit">Войти</button>
+        </form>
+
+        <p class="auth-note">
+          Аккаунт хранит чаты и настройки на сервере, чтобы они были доступны с любого устройства. Пароль хранится
+          только в виде хеша.
+        </p>
+      </div>
     </div>
 
     <div class="toasts" id="toasts" aria-live="assertive"></div>

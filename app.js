@@ -1,8 +1,10 @@
 (() => {
   'use strict'
 
+  const API_BASE = 'https://api.703070.xyz'
   const SETTINGS_KEY = 'voicechat.settings.v1'
-  const HISTORY_KEY = 'voicechat.history.v1'
+  const LOCAL_STATE_KEY = 'voicechat.state.v1'
+  const AUTH_KEY = 'voicechat.auth.token'
   const SETTINGS_VERSION = 2
 
   const DEFAULT_SETTINGS = {
@@ -29,7 +31,16 @@
     openSettings: $('open-settings'),
     closeSettings: $('close-settings'),
     welcomeSettings: $('welcome-settings'),
+    welcomeAuth: $('welcome-auth'),
     savedBadge: $('saved-badge'),
+    tabSettings: $('tab-settings'),
+    tabChats: $('tab-chats'),
+    panelSettings: $('panel-settings'),
+    panelChats: $('panel-chats'),
+    chatsCount: $('chats-count'),
+    chatsList: $('chats-list'),
+    chatsNote: $('chats-note'),
+    newChatBtn: $('new-chat-btn'),
     llmBaseUrl: $('llmBaseUrl'),
     llmApiKey: $('llmApiKey'),
     llmModel: $('llmModel'),
@@ -37,7 +48,9 @@
     ttsProvider: $('ttsProvider'),
     ttsEndpointField: $('ttsEndpointField'),
     ttsEndpoint: $('ttsEndpoint'),
+    ttsKeyField: $('ttsKeyField'),
     ttsApiKey: $('ttsApiKey'),
+    ttsVoiceField: $('ttsVoiceField'),
     ttsVoiceId: $('ttsVoiceId'),
     ttsModel: $('ttsModel'),
     ttsModelField: $('ttsModelField'),
@@ -45,8 +58,6 @@
     localVoiceField: $('localVoiceField'),
     localVoice: $('localVoice'),
     localVoiceHint: $('localVoiceHint'),
-    ttsKeyField: $('ttsKeyField'),
-    ttsVoiceField: $('ttsVoiceField'),
     autoSpeak: $('autoSpeak'),
     clearChat: $('clear-chat'),
     chat: $('chat'),
@@ -59,11 +70,31 @@
     composerNote: $('composer-note'),
     toasts: $('toasts'),
     audio: $('audio-player'),
+    accountBtn: $('account-btn'),
+    userChip: $('user-chip'),
+    logoutBtn: $('logout-btn'),
+    authModal: $('auth-modal'),
+    authBackdrop: $('auth-backdrop'),
+    authClose: $('auth-close'),
+    authTitle: $('auth-title'),
+    authForm: $('auth-form'),
+    authUsername: $('auth-username'),
+    authPassword: $('auth-password'),
+    authConfirmField: $('auth-confirm-field'),
+    authConfirm: $('auth-confirm'),
+    authError: $('auth-error'),
+    authSubmit: $('auth-submit'),
   }
 
   const state = {
     settings: loadSettings(),
-    messages: loadHistory(),
+    conversations: [],
+    activeId: null,
+    sidebarTab: 'settings',
+    authToken: readAuthToken(),
+    user: null,
+    authMode: 'login',
+    authBusy: false,
     isSending: false,
     audioCache: new Map(),
     playingId: null,
@@ -72,6 +103,10 @@
     isRecording: false,
     recognitionBase: '',
     savedTimer: null,
+    cloudSaveTimer: null,
+    cloudSaving: false,
+    cloudQueued: false,
+    lastCloudErrorAt: 0,
   }
 
   class AppError extends Error {
@@ -94,7 +129,6 @@
       if (!parsed || typeof parsed !== 'object') return { ...DEFAULT_SETTINGS }
       const merged = { ...DEFAULT_SETTINGS, ...parsed }
       if (parsed.settingsVersion !== SETTINGS_VERSION) {
-        // v2: voice output is disabled by default
         merged.autoSpeak = false
         merged.settingsVersion = SETTINGS_VERSION
         try {
@@ -117,34 +151,21 @@
     }
   }
 
-  function loadHistory() {
+  function readAuthToken() {
     try {
-      const raw = sessionStorage.getItem(HISTORY_KEY)
-      if (!raw) return []
-      const parsed = JSON.parse(raw)
-      if (!Array.isArray(parsed)) return []
-      return parsed
-        .filter((m) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string')
-        .map((m) => ({
-          id: String(m.id || makeId()),
-          role: m.role,
-          content: m.content,
-        }))
+      return localStorage.getItem(AUTH_KEY) || ''
     } catch {
-      return []
+      return ''
     }
   }
 
-  function saveHistory() {
+  function writeAuthToken(token) {
+    state.authToken = token || ''
     try {
-      sessionStorage.setItem(
-        HISTORY_KEY,
-        JSON.stringify(
-          state.messages.map(({ id, role, content }) => ({ id, role, content }))
-        )
-      )
+      if (token) localStorage.setItem(AUTH_KEY, token)
+      else localStorage.removeItem(AUTH_KEY)
     } catch {
-      // sessionStorage may be unavailable (private mode) — history still lives in memory
+      // ignore
     }
   }
 
@@ -152,7 +173,266 @@
     if (window.crypto && typeof window.crypto.randomUUID === 'function') {
       return window.crypto.randomUUID()
     }
-    return `m-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+    return `id-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+  }
+
+  function createConversation() {
+    const now = Date.now()
+    return {
+      id: makeId(),
+      title: 'Новый чат',
+      createdAt: now,
+      updatedAt: now,
+      messages: [],
+    }
+  }
+
+  function sanitizeConversations(raw) {
+    if (!Array.isArray(raw)) return []
+    const result = []
+    raw.forEach((c) => {
+      if (!c || typeof c !== 'object') return
+      const id = typeof c.id === 'string' && c.id ? c.id : makeId()
+      const messages = Array.isArray(c.messages)
+        ? c.messages
+            .filter(
+              (m) =>
+                m &&
+                (m.role === 'user' || m.role === 'assistant') &&
+                typeof m.content === 'string'
+            )
+            .map((m) => ({
+              id: typeof m.id === 'string' && m.id ? m.id : makeId(),
+              role: m.role,
+              content: m.content,
+            }))
+        : []
+      const createdAt = Number(c.createdAt) || Date.now()
+      const updatedAt = Number(c.updatedAt) || createdAt
+      result.push({
+        id,
+        title: typeof c.title === 'string' && c.title.trim() ? c.title.slice(0, 80) : 'Новый чат',
+        createdAt,
+        updatedAt,
+        messages,
+      })
+    })
+    return result
+  }
+
+  function loadLocalState() {
+    try {
+      const raw = sessionStorage.getItem(LOCAL_STATE_KEY)
+      if (raw) {
+        const parsed = JSON.parse(raw)
+        const conversations = sanitizeConversations(parsed && parsed.conversations)
+        const activeId =
+          parsed && typeof parsed.activeId === 'string' && conversations.some((c) => c.id === parsed.activeId)
+            ? parsed.activeId
+            : conversations.length > 0
+              ? conversations[0].id
+              : null
+        return { conversations, activeId }
+      }
+      // Legacy flat history migration
+      const legacyRaw = sessionStorage.getItem('voicechat.history.v1')
+      if (legacyRaw) {
+        const legacy = JSON.parse(legacyRaw)
+        if (Array.isArray(legacy) && legacy.length > 0) {
+          const conv = createConversation()
+          conv.messages = legacy
+            .filter((m) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string')
+            .map((m) => ({ id: String(m.id || makeId()), role: m.role, content: m.content }))
+          if (conv.messages.length > 0) {
+            const firstUser = conv.messages.find((m) => m.role === 'user')
+            conv.title = firstUser ? titleFromText(firstUser.content) : 'Новый чат'
+            return { conversations: [conv], activeId: conv.id }
+          }
+        }
+      }
+    } catch {
+      // ignore broken storage
+    }
+    return { conversations: [], activeId: null }
+  }
+
+  function persistLocalState() {
+    try {
+      sessionStorage.setItem(
+        LOCAL_STATE_KEY,
+        JSON.stringify({
+          conversations: state.conversations,
+          activeId: state.activeId,
+        })
+      )
+    } catch {
+      // sessionStorage may be unavailable; data still lives in memory / cloud
+    }
+  }
+
+  function titleFromText(text) {
+    const clean = String(text || '').replace(/\s+/g, ' ').trim()
+    if (!clean) return 'Новый чат'
+    return clean.length > 44 ? `${clean.slice(0, 44)}…` : clean
+  }
+
+  function currentConversation() {
+    if (!state.activeId) return null
+    return state.conversations.find((c) => c.id === state.activeId) || null
+  }
+
+  function currentMessages() {
+    const conv = currentConversation()
+    return conv ? conv.messages : []
+  }
+
+  function ensureActiveConversation() {
+    let conv = currentConversation()
+    if (!conv) {
+      conv = createConversation()
+      state.conversations.unshift(conv)
+      state.activeId = conv.id
+    }
+    return conv
+  }
+
+  function touchConversation(conv) {
+    conv.updatedAt = Date.now()
+  }
+
+  /* ---------------------------- Cloud API ---------------------------- */
+
+  async function apiRequest(path, options = {}) {
+    const { method = 'GET', body, auth = false, timeoutMs = 20000 } = options
+    const headers = { Accept: 'application/json' }
+    if (body !== undefined) headers['Content-Type'] = 'application/json'
+    if (auth && state.authToken) headers.Authorization = `Bearer ${state.authToken}`
+
+    const controller = new AbortController()
+    const timer = window.setTimeout(() => controller.abort(), timeoutMs)
+    let resp
+    try {
+      resp = await fetch(`${API_BASE}${path}`, {
+        method,
+        headers,
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+        signal: controller.signal,
+      })
+    } catch (err) {
+      if (err && err.name === 'AbortError') {
+        throw new AppError('Сервер аккаунтов не ответил вовремя. Попробуй ещё раз.', { kind: 'api' })
+      }
+      throw new AppError(
+        'Нет связи с сервером аккаунтов. Проверь интернет. Если запрос блокируется — возможно, проблема с CORS.',
+        { kind: 'api', cors: true }
+      )
+    } finally {
+      window.clearTimeout(timer)
+    }
+
+    let data = null
+    try {
+      const text = await resp.text()
+      data = text ? JSON.parse(text) : null
+    } catch {
+      data = null
+    }
+
+    if (!resp.ok) {
+      const message =
+        (data && typeof data.error === 'string' && data.error) ||
+        `Ошибка сервера аккаунтов (${resp.status}).`
+      throw new AppError(message, { kind: 'api', status: resp.status })
+    }
+    return data || {}
+  }
+
+  function buildCloudState() {
+    return {
+      settings: state.settings,
+      conversations: state.conversations.map((c) => ({
+        id: c.id,
+        title: c.title,
+        createdAt: c.createdAt,
+        updatedAt: c.updatedAt,
+        messages: c.messages.map((m) => ({ id: m.id, role: m.role, content: m.content })),
+      })),
+      activeId: state.activeId,
+    }
+  }
+
+  async function loadCloudState() {
+    const data = await apiRequest('/api/state', { auth: true })
+    const cloud = data && data.state
+    if (!cloud) {
+      await saveCloudNow()
+      return
+    }
+    const conversations = sanitizeConversations(cloud.conversations)
+    state.conversations = conversations
+    state.activeId =
+      typeof cloud.activeId === 'string' && conversations.some((c) => c.id === cloud.activeId)
+        ? cloud.activeId
+        : conversations.length > 0
+          ? conversations[0].id
+          : null
+    if (cloud.settings && typeof cloud.settings === 'object') {
+      state.settings = {
+        ...DEFAULT_SETTINGS,
+        ...cloud.settings,
+        settingsVersion: SETTINGS_VERSION,
+        autoSpeak: Boolean(cloud.settings.autoSpeak),
+      }
+      saveSettings()
+    }
+    fillForm()
+    persistLocalState()
+    renderAll()
+  }
+
+  function scheduleCloudSave() {
+    if (!state.user) return
+    setBadge('Сохранение…')
+    window.clearTimeout(state.cloudSaveTimer)
+    state.cloudSaveTimer = window.setTimeout(() => {
+      saveCloudNow()
+    }, 700)
+  }
+
+  async function saveCloudNow() {
+    if (!state.user) return
+    if (state.cloudSaving) {
+      state.cloudQueued = true
+      return
+    }
+    state.cloudSaving = true
+    try {
+      await apiRequest('/api/state', {
+        method: 'PUT',
+        body: buildCloudState(),
+        auth: true,
+      })
+      setBadge('Сохранено в аккаунте', true)
+      state.lastCloudErrorAt = 0
+    } catch (err) {
+      setBadge('Ошибка сохранения')
+      const now = Date.now()
+      if (now - state.lastCloudErrorAt > 15000) {
+        state.lastCloudErrorAt = now
+        toast(`Не удалось сохранить данные в аккаунт: ${err.message}`, 'error')
+      }
+    } finally {
+      state.cloudSaving = false
+      if (state.cloudQueued) {
+        state.cloudQueued = false
+        scheduleCloudSave()
+      }
+    }
+  }
+
+  function persistState() {
+    persistLocalState()
+    scheduleCloudSave()
   }
 
   /* ---------------------------- Toasts ---------------------------- */
@@ -176,9 +456,7 @@
     close.setAttribute('aria-label', 'Закрыть уведомление')
     close.textContent = '×'
 
-    const remove = () => {
-      el.remove()
-    }
+    const remove = () => el.remove()
     close.addEventListener('click', remove)
 
     el.appendChild(icon)
@@ -232,13 +510,21 @@
     saveSettings()
   }
 
+  function baseBadgeText() {
+    if (state.user) return 'Сохранено в аккаунте'
+    return 'Локально в этой сессии'
+  }
+
+  function setBadge(text, saved = false) {
+    els.savedBadge.textContent = text
+    els.savedBadge.classList.toggle('saved', saved)
+  }
+
   function markSaved() {
-    els.savedBadge.textContent = 'Сохранено'
-    els.savedBadge.classList.add('saved')
+    setBadge(state.user ? 'Сохранено в аккаунте' : 'Сохранено', true)
     window.clearTimeout(state.savedTimer)
     state.savedTimer = window.setTimeout(() => {
-      els.savedBadge.textContent = 'Сохраняется в этом браузере'
-      els.savedBadge.classList.remove('saved')
+      setBadge(baseBadgeText(), Boolean(state.user))
     }, 1600)
   }
 
@@ -246,6 +532,7 @@
     readForm()
     updateProviderFields()
     markSaved()
+    scheduleCloudSave()
   }
 
   function populateLocalVoices() {
@@ -306,12 +593,15 @@
     }
   }
 
-  function openSettings() {
+  function isMobile() {
+    return window.matchMedia('(max-width: 960px)').matches
+  }
+
+  function openSettings(tab) {
+    if (tab === 'settings' || tab === 'chats') setSidebarTab(tab)
     els.app.classList.add('settings-open')
-    if (window.matchMedia('(max-width: 960px)').matches) {
+    if (isMobile() && state.sidebarTab === 'settings') {
       window.setTimeout(() => els.llmBaseUrl.focus(), 260)
-    } else {
-      els.llmBaseUrl.focus()
     }
   }
 
@@ -319,12 +609,297 @@
     els.app.classList.remove('settings-open')
   }
 
+  function setSidebarTab(tab) {
+    state.sidebarTab = tab === 'chats' ? 'chats' : 'settings'
+    const isChats = state.sidebarTab === 'chats'
+    els.tabSettings.classList.toggle('active', !isChats)
+    els.tabChats.classList.toggle('active', isChats)
+    els.tabSettings.setAttribute('aria-selected', String(!isChats))
+    els.tabChats.setAttribute('aria-selected', String(isChats))
+    els.panelSettings.classList.toggle('hidden', isChats)
+    els.panelChats.classList.toggle('hidden', !isChats)
+  }
+
+  /* ---------------------------- Account UI ---------------------------- */
+
+  function updateAccountUI() {
+    if (state.user) {
+      els.accountBtn.classList.add('hidden')
+      els.userChip.textContent = `@${state.user.username}`
+      els.userChip.classList.remove('hidden')
+      els.logoutBtn.classList.remove('hidden')
+      els.welcomeAuth.classList.add('hidden')
+      els.chatsNote.textContent = 'Чаты сохраняются в аккаунте и доступны на других устройствах.'
+    } else {
+      els.accountBtn.classList.remove('hidden')
+      els.userChip.classList.add('hidden')
+      els.logoutBtn.classList.add('hidden')
+      els.welcomeAuth.classList.remove('hidden')
+      els.chatsNote.textContent = 'Войди в аккаунт, чтобы история чатов сохранялась на сервере и была доступна с других устройств.'
+    }
+    setBadge(baseBadgeText(), Boolean(state.user))
+  }
+
+  function openAuth(mode = 'login') {
+    setAuthMode(mode)
+    els.authModal.classList.remove('hidden')
+    window.setTimeout(() => els.authUsername.focus(), 60)
+  }
+
+  function closeAuth() {
+    els.authModal.classList.add('hidden')
+    els.authError.classList.add('hidden')
+  }
+
+  function setAuthMode(mode) {
+    state.authMode = mode === 'register' ? 'register' : 'login'
+    const isRegister = state.authMode === 'register'
+    els.authTitle.textContent = isRegister ? 'Регистрация' : 'Вход'
+    els.authSubmit.textContent = isRegister ? 'Создать аккаунт' : 'Войти'
+    els.authConfirmField.classList.toggle('hidden', !isRegister)
+    els.authPassword.autocomplete = isRegister ? 'new-password' : 'current-password'
+    els.authError.classList.add('hidden')
+    els.authError.textContent = ''
+    document.querySelectorAll('.auth-tab').forEach((tab) => {
+      const active = tab.dataset.authMode === state.authMode
+      tab.classList.toggle('active', active)
+      tab.setAttribute('aria-selected', String(active))
+    })
+  }
+
+  function showAuthError(message) {
+    els.authError.textContent = message
+    els.authError.classList.remove('hidden')
+  }
+
+  async function submitAuth(event) {
+    event.preventDefault()
+    if (state.authBusy) return
+    const username = els.authUsername.value.trim()
+    const password = els.authPassword.value
+    const confirm = els.authConfirm.value
+
+    if (!/^[a-zA-Z0-9_]{3,24}$/.test(username)) {
+      showAuthError('Логин: от 3 до 24 символов, только латинские буквы, цифры и _.')
+      return
+    }
+    if (password.length < 6) {
+      showAuthError('Пароль должен быть не короче 6 символов.')
+      return
+    }
+    if (state.authMode === 'register' && password !== confirm) {
+      showAuthError('Пароли не совпадают.')
+      return
+    }
+
+    state.authBusy = true
+    els.authSubmit.disabled = true
+    const prevLabel = els.authSubmit.textContent
+    els.authSubmit.textContent = 'Подожди…'
+    els.authError.classList.add('hidden')
+
+    try {
+      const path = state.authMode === 'register' ? '/api/register' : '/api/login'
+      const data = await apiRequest(path, {
+        method: 'POST',
+        body: { username, password },
+        auth: false,
+      })
+      if (!data.token || !data.user) throw new AppError('Сервер вернул неполный ответ.', { kind: 'api' })
+      writeAuthToken(data.token)
+      state.user = { username: data.user.username }
+      els.authPassword.value = ''
+      els.authConfirm.value = ''
+      closeAuth()
+      updateAccountUI()
+      toast(
+        state.authMode === 'register'
+          ? `Аккаунт @${data.user.username} создан. Чаты и настройки будут сохраняться в аккаунте.`
+          : `С возвращением, @${data.user.username}!`,
+        'success'
+      )
+      await loadCloudState()
+    } catch (err) {
+      showAuthError(err.message || 'Не удалось выполнить запрос.')
+    } finally {
+      state.authBusy = false
+      els.authSubmit.disabled = false
+      els.authSubmit.textContent = prevLabel
+    }
+  }
+
+  async function restoreSession() {
+    if (!state.authToken) {
+      updateAccountUI()
+      return
+    }
+    try {
+      const data = await apiRequest('/api/me', { auth: true })
+      if (data && data.user && data.user.username) {
+        state.user = { username: data.user.username }
+        updateAccountUI()
+        await loadCloudState()
+        return
+      }
+      throw new AppError('Сессия недействительна.', { kind: 'api', status: 401 })
+    } catch (err) {
+      if (err instanceof AppError && err.status === 401) {
+        writeAuthToken('')
+        state.user = null
+        updateAccountUI()
+      } else {
+        updateAccountUI()
+        toast(`Не удалось проверить вход в аккаунт: ${err.message}`, 'error')
+      }
+    }
+  }
+
+  async function logout() {
+    try {
+      await apiRequest('/api/logout', { method: 'POST', auth: true })
+    } catch {
+      // ignore network errors on logout
+    }
+    writeAuthToken('')
+    state.user = null
+    stopAudio()
+    state.audioCache.forEach((url) => URL.revokeObjectURL(url))
+    state.audioCache.clear()
+    state.conversations = []
+    state.activeId = null
+    persistLocalState()
+    updateAccountUI()
+    renderAll()
+    toast('Вы вышли из аккаунта.', 'info')
+  }
+
+  /* ---------------------------- Conversations UI ---------------------------- */
+
+  function formatChatTime(ts) {
+    const date = new Date(ts)
+    if (Number.isNaN(date.getTime())) return ''
+    const now = new Date()
+    const sameDay =
+      date.getDate() === now.getDate() &&
+      date.getMonth() === now.getMonth() &&
+      date.getFullYear() === now.getFullYear()
+    if (sameDay) {
+      return date.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })
+    }
+    return date.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' })
+  }
+
+  function renderConversations() {
+    const sorted = state.conversations.slice().sort((a, b) => b.updatedAt - a.updatedAt)
+    els.chatsCount.textContent = String(sorted.length)
+    els.chatsList.textContent = ''
+
+    if (sorted.length === 0) {
+      const empty = document.createElement('div')
+      empty.className = 'chats-empty'
+      empty.textContent = 'Чатов пока нет. Напиши первое сообщение — он появится здесь.'
+      els.chatsList.appendChild(empty)
+      return
+    }
+
+    sorted.forEach((conv) => {
+      const item = document.createElement('div')
+      item.className = `chat-item${conv.id === state.activeId ? ' active' : ''}`
+
+      const main = document.createElement('button')
+      main.type = 'button'
+      main.className = 'chat-item-main'
+      main.addEventListener('click', () => selectConversation(conv.id))
+
+      const title = document.createElement('div')
+      title.className = 'chat-item-title'
+      title.textContent = conv.title || 'Новый чат'
+
+      const preview = document.createElement('div')
+      preview.className = 'chat-item-preview'
+      const last = conv.messages.length > 0 ? conv.messages[conv.messages.length - 1] : null
+      preview.textContent = last
+        ? `${last.role === 'assistant' ? 'ИИ: ' : 'Вы: '}${last.content.replace(/\s+/g, ' ').slice(0, 64)}`
+        : 'Пустой чат'
+
+      const time = document.createElement('div')
+      time.className = 'chat-item-time'
+      time.textContent = formatChatTime(conv.updatedAt)
+
+      main.appendChild(title)
+      main.appendChild(preview)
+      main.appendChild(time)
+
+      const del = document.createElement('button')
+      del.type = 'button'
+      del.className = 'chat-delete'
+      del.setAttribute('aria-label', 'Удалить чат')
+      del.title = 'Удалить чат'
+      del.textContent = '×'
+      del.addEventListener('click', (e) => {
+        e.stopPropagation()
+        deleteConversation(conv.id)
+      })
+
+      item.appendChild(main)
+      item.appendChild(del)
+      els.chatsList.appendChild(item)
+    })
+  }
+
+  function newChat() {
+    const current = currentConversation()
+    if (current && current.messages.length === 0) {
+      closeSettingsOnMobile()
+      els.input.focus()
+      return
+    }
+    const conv = createConversation()
+    state.conversations.unshift(conv)
+    state.activeId = conv.id
+    persistState()
+    renderAll()
+    closeSettingsOnMobile()
+    els.input.focus()
+  }
+
+  function selectConversation(id) {
+    if (!state.conversations.some((c) => c.id === id)) return
+    if (state.playingId) stopAudio()
+    state.activeId = id
+    persistState()
+    renderAll()
+    closeSettingsOnMobile()
+  }
+
+  function deleteConversation(id) {
+    const conv = state.conversations.find((c) => c.id === id)
+    if (!conv) return
+    if (conv.messages.length > 0 && !window.confirm(`Удалить чат «${conv.title}»?`)) return
+    if (state.activeId === id) {
+      stopAudio()
+      state.audioCache.forEach((url) => URL.revokeObjectURL(url))
+      state.audioCache.clear()
+    }
+    state.conversations = state.conversations.filter((c) => c.id !== id)
+    if (state.activeId === id) {
+      state.activeId = state.conversations.length > 0 ? state.conversations[0].id : null
+    }
+    persistState()
+    renderAll()
+  }
+
+  function closeSettingsOnMobile() {
+    if (isMobile()) closeSettings()
+  }
+
   /* ---------------------------- Rendering ---------------------------- */
 
   function renderMessages() {
     els.messages.textContent = ''
+    const messages = currentMessages()
 
-    state.messages.forEach((msg) => {
+    messages.forEach((msg) => {
       const wrap = document.createElement('div')
       wrap.className = `msg ${msg.role}`
       wrap.dataset.id = msg.id
@@ -349,9 +924,7 @@
         btn.className = 'replay-btn'
         btn.dataset.replay = msg.id
         if (state.playingId === msg.id) btn.classList.add('playing')
-        if (state.loadingAudioId === msg.id) {
-          btn.disabled = true
-        }
+        if (state.loadingAudioId === msg.id) btn.disabled = true
 
         const svgNS = 'http://www.w3.org/2000/svg'
         const svg = document.createElementNS(svgNS, 'svg')
@@ -395,9 +968,16 @@
       els.messages.appendChild(typing)
     }
 
-    const empty = state.messages.length === 0 && !state.isSending
+    const empty = messages.length === 0 && !state.isSending
     els.welcome.classList.toggle('hidden', !empty)
     els.chat.scrollTop = els.chat.scrollHeight
+  }
+
+  function renderAll() {
+    renderConversations()
+    renderMessages()
+    updateReplayButtons()
+    updateSendState()
   }
 
   function updateReplayButtons() {
@@ -487,19 +1067,19 @@
   async function fetchWithTimeout(url, options, timeoutMs) {
     const controller = new AbortController()
     const timer = window.setTimeout(() => controller.abort(), timeoutMs)
+    const { _kind, ...fetchOptions } = options || {}
     try {
-      const { _kind, ...fetchOptions } = options || {}
       return await fetch(url, { ...fetchOptions, signal: controller.signal })
     } catch (err) {
       if (err && err.name === 'AbortError') {
         throw new AppError('Превышено время ожидания ответа. Проверь соединение и попробуй ещё раз.', {
-          kind: options && options._kind,
+          kind: _kind,
         })
       }
       if (err instanceof TypeError) {
         throw new AppError(
           'Сетевая ошибка или запрос заблокирован CORS. Проверь URL и интернет. Если ключ верный, но запрос не проходит — API, скорее всего, не разрешает вызовы из браузера (CORS): используй endpoint с поддержкой CORS или свой CORS-прокси.',
-          { kind: options && options._kind, cors: true }
+          { kind: _kind, cors: true }
         )
       }
       throw err
@@ -659,21 +1239,29 @@
     const text = els.input.value.trim()
     if (!text) return
 
+    const conv = ensureActiveConversation()
     const userMsg = { id: makeId(), role: 'user', content: text }
-    state.messages.push(userMsg)
-    saveHistory()
+    conv.messages.push(userMsg)
+    if (conv.messages.filter((m) => m.role === 'user').length === 1) {
+      conv.title = titleFromText(text)
+    }
+    touchConversation(conv)
+    persistState()
     els.input.value = ''
     autoResizeInput()
     state.isSending = true
+    renderConversations()
     renderMessages()
     updateSendState()
 
     try {
-      const content = await requestLLM(state.messages)
+      const content = await requestLLM(conv.messages)
       const assistantMsg = { id: makeId(), role: 'assistant', content }
-      state.messages.push(assistantMsg)
-      saveHistory()
+      conv.messages.push(assistantMsg)
+      touchConversation(conv)
+      persistState()
       state.isSending = false
+      renderConversations()
       renderMessages()
       updateSendState()
 
@@ -688,7 +1276,7 @@
       updateSendState()
       showError(err, 'llm')
       if (err instanceof AppError && err.kind === 'config') {
-        openSettings()
+        openSettings('settings')
       }
     }
   }
@@ -700,7 +1288,9 @@
     const provider = s.ttsProvider
     if (provider === 'local') {
       if (!('speechSynthesis' in window)) {
-        throw new AppError('Локальная озвучка не поддерживается этим браузером (нет Web Speech API speechSynthesis).', { kind: 'tts' })
+        throw new AppError('Локальная озвучка не поддерживается этим браузером (нет Web Speech API speechSynthesis).', {
+          kind: 'tts',
+        })
       }
       return
     }
@@ -741,9 +1331,6 @@
     let body
 
     if (provider === 'elevenlabs') {
-      if (!s.ttsVoiceId.trim()) {
-        throw new AppError('Не указан voice_id ElevenLabs.', { kind: 'config' })
-      }
       url = `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(s.ttsVoiceId.trim())}?output_format=mp3_44100_128`
       headers = {
         'Content-Type': 'application/json',
@@ -934,7 +1521,7 @@
   }
 
   async function speakMessage(id) {
-    const msg = state.messages.find((m) => m.id === id && m.role === 'assistant')
+    const msg = currentMessages().find((m) => m.id === id && m.role === 'assistant')
     if (!msg) return
 
     if (state.settings.ttsProvider === 'local') {
@@ -1053,20 +1640,22 @@
   /* ---------------------------- Chat actions ---------------------------- */
 
   function clearChat() {
-    if (state.messages.length === 0) {
-      toast('Чат уже пуст.', 'info')
+    const conv = currentConversation()
+    if (!conv || conv.messages.length === 0) {
+      toast('Текущий чат уже пуст.', 'info')
       return
     }
-    if (!window.confirm('Очистить историю чата? Это действие нельзя отменить.')) return
+    if (!window.confirm('Очистить сообщения в этом чате? Это действие нельзя отменить.')) return
     stopAudio()
     state.audioCache.forEach((url) => URL.revokeObjectURL(url))
     state.audioCache.clear()
-    state.messages = []
+    conv.messages = []
+    conv.title = 'Новый чат'
+    touchConversation(conv)
     state.loadingAudioId = null
     state.isSending = false
-    saveHistory()
-    renderMessages()
-    updateSendState()
+    persistState()
+    renderAll()
     toast('Чат очищен.', 'success')
   }
 
@@ -1082,6 +1671,7 @@
     els.ttsApiKey,
     els.ttsVoiceId,
     els.ttsModel,
+    els.localVoice,
     els.autoSpeak,
   ]
   settingInputs.forEach((input) => {
@@ -1100,10 +1690,25 @@
     })
   })
 
-  els.openSettings.addEventListener('click', openSettings)
+  els.openSettings.addEventListener('click', () => openSettings())
   els.closeSettings.addEventListener('click', closeSettings)
-  els.welcomeSettings.addEventListener('click', openSettings)
+  els.welcomeSettings.addEventListener('click', () => openSettings('settings'))
+  els.welcomeAuth.addEventListener('click', () => openAuth('login'))
   els.backdrop.addEventListener('click', closeSettings)
+
+  els.tabSettings.addEventListener('click', () => setSidebarTab('settings'))
+  els.tabChats.addEventListener('click', () => setSidebarTab('chats'))
+  els.newChatBtn.addEventListener('click', newChat)
+
+  els.accountBtn.addEventListener('click', () => openAuth('login'))
+  els.logoutBtn.addEventListener('click', logout)
+
+  els.authForm.addEventListener('submit', submitAuth)
+  els.authClose.addEventListener('click', closeAuth)
+  els.authBackdrop.addEventListener('click', closeAuth)
+  document.querySelectorAll('.auth-tab').forEach((tab) => {
+    tab.addEventListener('click', () => setAuthMode(tab.dataset.authMode))
+  })
 
   els.composer.addEventListener('submit', (event) => {
     event.preventDefault()
@@ -1127,6 +1732,10 @@
 
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') {
+      if (!els.authModal.classList.contains('hidden')) {
+        closeAuth()
+        return
+      }
       closeSettings()
       if (state.isRecording && state.recognition) {
         try {
@@ -1140,12 +1749,18 @@
 
   /* ---------------------------- Init ---------------------------- */
 
+  const local = loadLocalState()
+  state.conversations = local.conversations
+  state.activeId = local.activeId
+
   if ('speechSynthesis' in window) {
     window.speechSynthesis.onvoiceschanged = () => populateLocalVoices()
   }
   fillForm()
   initSpeechRecognition()
-  renderMessages()
-  updateSendState()
+  setSidebarTab('settings')
+  renderAll()
   autoResizeInput()
+  updateAccountUI()
+  restoreSession()
 })()
