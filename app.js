@@ -3,8 +3,10 @@
 
   const SETTINGS_KEY = 'voicechat.settings.v1'
   const HISTORY_KEY = 'voicechat.history.v1'
+  const SETTINGS_VERSION = 2
 
   const DEFAULT_SETTINGS = {
+    settingsVersion: SETTINGS_VERSION,
     llmBaseUrl: '',
     llmApiKey: '',
     llmModel: '',
@@ -15,7 +17,7 @@
     ttsVoiceId: '',
     ttsModel: '',
     localVoiceURI: '',
-    autoSpeak: true,
+    autoSpeak: false,
   }
 
   const $ = (id) => document.getElementById(id)
@@ -90,7 +92,18 @@
       if (!raw) return { ...DEFAULT_SETTINGS }
       const parsed = JSON.parse(raw)
       if (!parsed || typeof parsed !== 'object') return { ...DEFAULT_SETTINGS }
-      return { ...DEFAULT_SETTINGS, ...parsed }
+      const merged = { ...DEFAULT_SETTINGS, ...parsed }
+      if (parsed.settingsVersion !== SETTINGS_VERSION) {
+        // v2: voice output is disabled by default
+        merged.autoSpeak = false
+        merged.settingsVersion = SETTINGS_VERSION
+        try {
+          localStorage.setItem(SETTINGS_KEY, JSON.stringify(merged))
+        } catch {
+          // ignore
+        }
+      }
+      return merged
     } catch {
       return { ...DEFAULT_SETTINGS }
     }
@@ -203,6 +216,7 @@
 
   function readForm() {
     state.settings = {
+      settingsVersion: SETTINGS_VERSION,
       llmBaseUrl: els.llmBaseUrl.value.trim(),
       llmApiKey: els.llmApiKey.value.trim(),
       llmModel: els.llmModel.value.trim(),
