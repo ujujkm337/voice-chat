@@ -2560,17 +2560,23 @@
   els.fileBtn.addEventListener('click', () => triggerFileInput(els.fileInput))
   els.cameraBtn.addEventListener('click', () => triggerFileInput(els.cameraInput))
 
-  els.galleryInput.addEventListener('change', (event) => {
-    addFiles(event.target.files)
-    event.target.value = ''
+  els.galleryInput.addEventListener('change', async (event) => {
+    const input = event.target
+    const files = Array.from(input.files || [])
+    await addFiles(files)
+    input.value = ''
   })
-  els.fileInput.addEventListener('change', (event) => {
-    addFiles(event.target.files)
-    event.target.value = ''
+  els.fileInput.addEventListener('change', async (event) => {
+    const input = event.target
+    const files = Array.from(input.files || [])
+    await addFiles(files)
+    input.value = ''
   })
-  els.cameraInput.addEventListener('change', (event) => {
-    addFiles(event.target.files)
-    event.target.value = ''
+  els.cameraInput.addEventListener('change', async (event) => {
+    const input = event.target
+    const files = Array.from(input.files || [])
+    await addFiles(files)
+    input.value = ''
   })
 
   els.composer.addEventListener('submit', (event) => {
