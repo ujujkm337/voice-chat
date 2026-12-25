@@ -89,6 +89,7 @@
     lastCloudErrorAt: 0,
     currentLlmController: null,
     stopRequested: false,
+    streamingMessageId: null,
   }
 
   class AppError extends Error {
@@ -790,6 +791,7 @@
   }
 
   function newChat() {
+    if (state.isSending) stopGeneration()
     const current = currentConversation()
     if (current && current.messages.length === 0) {
       closeSettingsOnMobile()
@@ -807,6 +809,7 @@
 
   function selectConversation(id) {
     if (!state.conversations.some((c) => c.id === id)) return
+    if (state.isSending) stopGeneration()
     if (state.playingId) stopAudio()
     state.activeId = id
     persistState()
@@ -817,6 +820,7 @@
   function deleteConversation(id) {
     const conv = state.conversations.find((c) => c.id === id)
     if (!conv) return
+    if (state.isSending && state.activeId === id) stopGeneration()
     if (conv.messages.length > 0 && !window.confirm(`Удалить чат «${conv.title}»?`)) return
     if (state.activeId === id) {
       stopAudio()
@@ -843,7 +847,7 @@
 
     messages.forEach((msg) => {
       const wrap = document.createElement('div')
-      wrap.className = `msg ${msg.role}`
+      wrap.className = `msg ${msg.role}${state.streamingMessageId === msg.id ? ' streaming' : ''}`
       wrap.dataset.id = msg.id
 
       const role = document.createElement('div')
@@ -857,7 +861,7 @@
       wrap.appendChild(role)
       wrap.appendChild(bubble)
 
-      if (msg.role === 'assistant') {
+      if (msg.role === 'assistant' && state.streamingMessageId !== msg.id) {
         const actions = document.createElement('div')
         actions.className = 'msg-actions'
 
@@ -895,7 +899,7 @@
       els.messages.appendChild(wrap)
     })
 
-    if (state.isSending) {
+    if (state.isSending && !state.streamingMessageId) {
       const typing = document.createElement('div')
       typing.className = 'msg assistant typing'
       typing.setAttribute('aria-label', 'ИИ печатает')
@@ -920,6 +924,14 @@
     renderMessages()
     updateReplayButtons()
     updateSendState()
+  }
+
+  function updateStreamingBubble(id, text) {
+    const node = els.messages.querySelector(`.msg[data-id="${id}"]`)
+    if (!node) return
+    const bubble = node.querySelector('.bubble')
+    if (bubble) bubble.textContent = text
+    els.chat.scrollTop = els.chat.scrollHeight
   }
 
   function updateReplayButtons() {
@@ -1136,7 +1148,7 @@
     return ''
   }
 
-  async function requestLLM(history) {
+  async function requestLLM(history, onDelta) {
     const s = state.settings
     const messages = []
     if (s.systemPrompt.trim()) {
@@ -1146,43 +1158,124 @@
       messages.push({ role: m.role, content: m.content })
     })
 
-    const headers = { 'Content-Type': 'application/json', Accept: 'application/json' }
+    const headers = { 'Content-Type': 'application/json', Accept: 'text/event-stream, application/json' }
     if (state.authToken) headers.Authorization = `Bearer ${state.authToken}`
 
     const controller = new AbortController()
     state.currentLlmController = controller
+    let timedOut = false
+    const timer = window.setTimeout(() => {
+      timedOut = true
+      controller.abort()
+    }, 120000)
+
     try {
-      const resp = await fetchWithTimeout(
-        `${API_BASE}/api/chat`,
-        {
+      let resp
+      try {
+        resp = await fetch(`${API_BASE}/api/chat`, {
           method: 'POST',
           headers,
           body: JSON.stringify({ messages }),
-          _kind: 'llm',
-          _signal: controller.signal,
-        },
-        120000
-      )
-
-      let data = null
-      try {
-        data = await resp.json()
-      } catch {
-        data = null
+          signal: controller.signal,
+        })
+      } catch (err) {
+        if (state.stopRequested || (controller.signal.aborted && !timedOut)) {
+          throw new AppError('Генерация остановлена.', { kind: 'aborted' })
+        }
+        if (timedOut || (err && err.name === 'AbortError')) {
+          throw new AppError('Превышено время ожидания ответа. Проверь соединение и попробуй ещё раз.', { kind: 'llm' })
+        }
+        if (err instanceof TypeError) {
+          throw new AppError(
+            'Сетевая ошибка или запрос заблокирован CORS. Проверь подключение к интернету и попробуй ещё раз.',
+            { kind: 'llm', cors: true }
+          )
+        }
+        throw err
       }
 
+      const contentType = (resp.headers.get('content-type') || '').toLowerCase()
+
       if (!resp.ok) {
+        let data = null
+        try {
+          data = await resp.json()
+        } catch {
+          data = null
+        }
         const message =
           (data && typeof data.error === 'string' && data.error) || `Сервер ИИ вернул ошибку ${resp.status}.`
         throw new AppError(message, { kind: 'llm', status: resp.status })
       }
 
-      const content = data && typeof data.content === 'string' ? data.content.trim() : ''
+      if (contentType.includes('application/json')) {
+        const data = await resp.json()
+        const content = data && typeof data.content === 'string' ? data.content.trim() : ''
+        if (!content) throw new AppError('Сервер ИИ вернул пустой ответ. Попробуй ещё раз.', { kind: 'llm' })
+        if (onDelta) onDelta(content)
+        return content
+      }
+
+      if (!resp.body) {
+        throw new AppError('Браузер не поддерживает потоковый ответ сервера.', { kind: 'llm' })
+      }
+
+      const reader = resp.body.getReader()
+      const decoder = new TextDecoder()
+      let buffer = ''
+      let full = ''
+
+      try {
+        while (true) {
+          const { value, done } = await reader.read()
+          if (done) break
+          buffer += decoder.decode(value, { stream: true })
+
+          let newlineIndex
+          while ((newlineIndex = buffer.indexOf('\n')) >= 0) {
+            const line = buffer.slice(0, newlineIndex).replace(/\r$/, '')
+            buffer = buffer.slice(newlineIndex + 1)
+            if (!line.startsWith('data:')) continue
+            const payload = line.slice(5).trim()
+            if (!payload || payload === '[DONE]') continue
+            let json
+            try {
+              json = JSON.parse(payload)
+            } catch {
+              continue
+            }
+            const choice = json && json.choices && json.choices[0]
+            const delta = choice && (choice.delta || choice.message)
+            if (!delta) continue
+            let piece = ''
+            if (typeof delta.content === 'string') {
+              piece = delta.content
+            } else if (Array.isArray(delta.content)) {
+              piece = delta.content.map((part) => (part && typeof part.text === 'string' ? part.text : '')).join('')
+            }
+            if (piece) {
+              full += piece
+              if (onDelta) onDelta(full)
+            }
+          }
+        }
+      } catch (err) {
+        if (state.stopRequested || (controller.signal.aborted && !timedOut)) {
+          throw new AppError('Генерация остановлена.', { kind: 'aborted' })
+        }
+        if (timedOut) {
+          throw new AppError('Превышено время ожидания ответа. Проверь соединение и попробуй ещё раз.', { kind: 'llm' })
+        }
+        throw err
+      }
+
+      const content = full.trim()
       if (!content) {
         throw new AppError('Сервер ИИ вернул пустой ответ. Попробуй ещё раз.', { kind: 'llm' })
       }
       return content
     } finally {
+      window.clearTimeout(timer)
       if (state.currentLlmController === controller) state.currentLlmController = null
     }
   }
@@ -1203,17 +1296,41 @@
     els.input.value = ''
     autoResizeInput()
     state.isSending = true
+    state.streamingMessageId = null
+    state.stopRequested = false
     renderConversations()
     renderMessages()
     updateSendState()
 
     try {
-      const content = await requestLLM(conv.messages)
-      const assistantMsg = { id: makeId(), role: 'assistant', content }
-      conv.messages.push(assistantMsg)
+      const content = await requestLLM(conv.messages, (fullText) => {
+        let assistantMsg = conv.messages.find(
+          (m) => m.id === state.streamingMessageId && m.role === 'assistant'
+        )
+        if (!assistantMsg) {
+          assistantMsg = { id: makeId(), role: 'assistant', content: '' }
+          conv.messages.push(assistantMsg)
+          state.streamingMessageId = assistantMsg.id
+          renderMessages()
+        }
+        assistantMsg.content = fullText
+        touchConversation(conv)
+        updateStreamingBubble(assistantMsg.id, fullText)
+      })
+
+      let assistantMsg = conv.messages.find(
+        (m) => m.id === state.streamingMessageId && m.role === 'assistant'
+      )
+      if (!assistantMsg) {
+        assistantMsg = { id: makeId(), role: 'assistant', content: content }
+        conv.messages.push(assistantMsg)
+      } else {
+        assistantMsg.content = content
+      }
       touchConversation(conv)
-      persistState()
+      state.streamingMessageId = null
       state.isSending = false
+      persistState()
       renderConversations()
       renderMessages()
       updateSendState()
@@ -1224,16 +1341,43 @@
         })
       }
     } catch (err) {
+      const partial = state.streamingMessageId
+        ? conv.messages.find((m) => m.id === state.streamingMessageId && m.role === 'assistant')
+        : null
+
       if ((err instanceof AppError && err.kind === 'aborted') || state.stopRequested) {
         state.stopRequested = false
         state.currentLlmController = null
         state.isSending = false
+        state.streamingMessageId = null
+        if (partial) {
+          partial.content = partial.content.trim()
+          if (partial.content) {
+            touchConversation(conv)
+            persistState()
+          } else {
+            conv.messages = conv.messages.filter((m) => m.id !== partial.id)
+          }
+        }
+        renderConversations()
         renderMessages()
         updateSendState()
         toast('Ответ остановлен.', 'info', 2200)
         return
       }
+
       state.isSending = false
+      state.streamingMessageId = null
+      if (partial) {
+        partial.content = partial.content.trim()
+        if (!partial.content) {
+          conv.messages = conv.messages.filter((m) => m.id !== partial.id)
+        } else {
+          touchConversation(conv)
+          persistState()
+        }
+      }
+      renderConversations()
       renderMessages()
       updateSendState()
       showError(err, 'llm')

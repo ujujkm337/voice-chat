@@ -1544,3 +1544,17 @@ a {
 .send-btn.stop:hover {
   background: #141414;
 }
+
+.msg.streaming .bubble::after {
+  content: '▍';
+  display: inline-block;
+  margin-left: 2px;
+  color: var(--accent);
+  animation: cursor-blink 0.9s steps(1) infinite;
+}
+
+@keyframes cursor-blink {
+  50% {
+    opacity: 0;
+  }
+}
