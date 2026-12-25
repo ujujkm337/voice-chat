@@ -1,0 +1,5 @@
+{"main_module":"worker.js","compatibility_date":"2025-01-01","compatibility_flags":[],"bindings":[
+ {"type":"kv_namespace","name":"KV","namespace_id":"2f664022f01e45c2897c4774d08cbe30"},
+ {"type":"plain_text","name":"GEMINI_MODEL","text":"gemini-3.1-flash-lite"},
+ {"type":"plain_text","name":"DEFAULT_RATE_LIMIT","text":"60"},
+ {"type":"plain_text","name":"DAILY_REQUEST_LIMIT","text":"500"}]}

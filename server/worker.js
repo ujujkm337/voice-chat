@@ -1,5 +1,17 @@
+import { LANDING_HTML } from './landing.js';
+
 const SESSION_TTL = 60 * 60 * 24 * 30; // 30 days
 const MAX_STATE_BYTES = 900 * 1024;
+
+// ---------------------------------------------------------------------------
+// API gateway (OpenAI-compatible) constants
+// ---------------------------------------------------------------------------
+const GW_VERSION = '1.0.0';
+const GW_KEY_PREFIX = 'sk-703070-';
+const GW_MAX_ACTIVE_KEYS = 10;
+const GW_DEFAULT_HOURLY_LIMIT = 60;
+const GW_DEFAULT_DAILY_LIMIT = 500;
+const GW_LAST_USED_THROTTLE_MS = 5 * 60 * 1000;
 
 const ALLOWED_ORIGINS = new Set([
   'https://ai.703070.xyz',
@@ -816,18 +828,1173 @@ async function handlePutState(request, env) {
   return json({ ok: true, updatedAt: state.updatedAt }, 200, request);
 }
 
+// ===========================================================================
+// OpenAI-compatible gateway
+// ===========================================================================
+
+function gwCors() {
+  return {
+    'Access-Control-Allow-Origin': '*',
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+    'Access-Control-Allow-Headers':
+      'Authorization, Content-Type, x-api-key, anthropic-version, anthropic-beta, openai-organization, openai-project',
+    'Access-Control-Expose-Headers':
+      'x-request-id, x-703070-upstream, x-ratelimit-limit-requests, x-ratelimit-remaining-requests',
+    'Access-Control-Max-Age': '86400',
+  };
+}
+
+function gwJson(data, status = 200, extra = {}) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+      ...gwCors(),
+      ...extra,
+    },
+  });
+}
+
+function gwError(message, status, type = 'invalid_request_error', code = null, extra = {}) {
+  const error = { message, type };
+  if (code) error.code = code;
+  return gwJson({ error }, status, extra);
+}
+
+function htmlResponse(html, status = 200) {
+  return new Response(html, {
+    status,
+    headers: {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'public, max-age=60',
+      ...gwCors(),
+    },
+  });
+}
+
+async function sha256Hex(text) {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  let out = '';
+  for (const byte of new Uint8Array(digest)) out += byte.toString(16).padStart(2, '0');
+  return out;
+}
+
+function randomHex(bytes = 6) {
+  const arr = crypto.getRandomValues(new Uint8Array(bytes));
+  let out = '';
+  for (const byte of arr) out += byte.toString(16).padStart(2, '0');
+  return out;
+}
+
+function keyPrefixOf(secret) {
+  return `${secret.slice(0, GW_KEY_PREFIX.length + 4)}…${secret.slice(-4)}`;
+}
+
+function gatewayLimits(env) {
+  const hourly = Number.parseInt(env.DEFAULT_RATE_LIMIT, 10);
+  const daily = Number.parseInt(env.DAILY_REQUEST_LIMIT, 10);
+  return {
+    hourly: Number.isFinite(hourly) && hourly > 0 ? hourly : GW_DEFAULT_HOURLY_LIMIT,
+    daily: Number.isFinite(daily) && daily > 0 ? daily : GW_DEFAULT_DAILY_LIMIT,
+  };
+}
+
+function upstreamConfig(env) {
+  const base = typeof env.UPSTREAM_BASE_URL === 'string' ? env.UPSTREAM_BASE_URL.trim() : '';
+  const key = typeof env.UPSTREAM_API_KEY === 'string' ? env.UPSTREAM_API_KEY.trim() : '';
+  if (!base || !key) return { configured: false };
+  let host = '';
+  try {
+    host = new URL(base).host;
+  } catch {
+    return { configured: false, invalidBase: true };
+  }
+  return { configured: true, base: base.replace(/\/+$/, ''), key, host };
+}
+
+function gatewayMode(env) {
+  const cfg = upstreamConfig(env);
+  if (cfg.configured) return 'upstream-proxy';
+  if (env.GEMINI_API_KEY) return 'gemini-fallback';
+  return 'unconfigured';
+}
+
+function hourStamp(now = Date.now()) {
+  return Math.floor(now / 3600000);
+}
+
+function dayStamp(now = Date.now()) {
+  return new Date(now).toISOString().slice(0, 10);
+}
+
+function secondsToNextHour(now = Date.now()) {
+  return Math.max(1, Math.ceil((3600000 - (now % 3600000)) / 1000));
+}
+
+function secondsToNextDay(now = Date.now()) {
+  const ms = 86400000 - (now % 86400000);
+  return Math.max(1, Math.ceil(ms / 1000));
+}
+
+async function readCounter(env, key) {
+  try {
+    const raw = await env.KV.get(key);
+    return Number.parseInt(raw || '0', 10) || 0;
+  } catch {
+    return 0;
+  }
+}
+
+async function usageSnapshot(env, keyId) {
+  const hourly = await readCounter(env, `usage:key:${keyId}:h:${hourStamp()}`);
+  const daily = await readCounter(env, `usage:key:${keyId}:d:${dayStamp()}`);
+  return { hour: hourly, day: daily };
+}
+
+async function checkUsage(env, keyId) {
+  const limits = gatewayLimits(env);
+  const used = await usageSnapshot(env, keyId);
+  if (used.hour >= limits.hourly) {
+    return {
+      ok: false,
+      scope: 'hour',
+      limit: limits.hourly,
+      used: used.hour,
+      retryAfter: secondsToNextHour(),
+      limits,
+    };
+  }
+  if (used.day >= limits.daily) {
+    return {
+      ok: false,
+      scope: 'day',
+      limit: limits.daily,
+      used: used.day,
+      retryAfter: secondsToNextDay(),
+      limits,
+    };
+  }
+  return { ok: true, limits, used };
+}
+
+async function commitUsage(env, keyId) {
+  const now = Date.now();
+  const jobs = [
+    [`usage:key:${keyId}:h:${hourStamp(now)}`, 3700],
+    [`usage:key:${keyId}:d:${dayStamp(now)}`, 90000],
+  ];
+  for (const [key, ttl] of jobs) {
+    try {
+      const used = await readCounter(env, key);
+      await env.KV.put(key, String(used + 1), { expirationTtl: ttl });
+    } catch {
+      // usage accounting is best-effort
+    }
+  }
+}
+
+async function readKeyIndex(env, username) {
+  try {
+    const raw = await env.KV.get(`keys:${username}`);
+    if (!raw) return [];
+    const data = JSON.parse(raw);
+    if (Array.isArray(data)) return data;
+    if (data && Array.isArray(data.keys)) return data.keys;
+    return [];
+  } catch {
+    return [];
+  }
+}
+
+async function writeKeyIndex(env, username, keys) {
+  await env.KV.put(`keys:${username}`, JSON.stringify({ keys }));
+}
+
+function publicKeyView(entry) {
+  return {
+    id: entry.id,
+    name: entry.name,
+    prefix: entry.prefix,
+    createdAt: entry.createdAt,
+    lastUsedAt: entry.lastUsedAt || null,
+    revoked: Boolean(entry.revoked),
+  };
+}
+
+async function handleListKeys(request, env) {
+  const auth = await getAuth(request, env);
+  if (!auth) return error('Требуется вход.', 401, request);
+
+  const index = await readKeyIndex(env, auth.username);
+  const limits = gatewayLimits(env);
+  const keys = [];
+  for (const entry of index) {
+    const usage = entry.revoked ? { hour: 0, day: 0 } : await usageSnapshot(env, entry.id);
+    keys.push({ ...publicKeyView(entry), usage });
+  }
+  return json(
+    {
+      ok: true,
+      keys,
+      limits,
+      mode: gatewayMode(env),
+      baseUrl: 'https://api.703070.xyz/v1',
+    },
+    200,
+    request
+  );
+}
+
+async function handleCreateKey(request, env) {
+  const auth = await getAuth(request, env);
+  if (!auth) return error('Требуется вход.', 401, request);
+
+  const body = (await readJson(request)) || {};
+  let name = typeof body.name === 'string' ? body.name.trim().slice(0, 48) : '';
+  if (!name) name = `Ключ ${new Date().toISOString().slice(0, 10)}`;
+
+  const index = await readKeyIndex(env, auth.username);
+  const active = index.filter((entry) => !entry.revoked);
+  if (active.length >= GW_MAX_ACTIVE_KEYS) {
+    return error(
+      `Достигнут лимит активных ключей (${GW_MAX_ACTIVE_KEYS}). Отзови один из существующих ключей.`,
+      429,
+      request
+    );
+  }
+
+  const secret = GW_KEY_PREFIX + randomToken(32);
+  const hash = await sha256Hex(secret);
+  const id = `key_${randomHex(6)}`;
+  const createdAt = Date.now();
+  const entry = {
+    id,
+    name,
+    prefix: keyPrefixOf(secret),
+    hash,
+    createdAt,
+    lastUsedAt: null,
+    revoked: false,
+  };
+
+  await env.KV.put(
+    `apikey:${hash}`,
+    JSON.stringify({ username: auth.username, id, name, createdAt, revoked: false })
+  );
+  index.push(entry);
+  await writeKeyIndex(env, auth.username, index);
+
+  return json(
+    {
+      ok: true,
+      key: secret,
+      keyInfo: publicKeyView(entry),
+      notice: 'Сохрани ключ сейчас: полностью он показывается только один раз.',
+    },
+    201,
+    request
+  );
+}
+
+async function handleRevokeKey(request, env, id) {
+  const auth = await getAuth(request, env);
+  if (!auth) return error('Требуется вход.', 401, request);
+
+  const index = await readKeyIndex(env, auth.username);
+  const entry = index.find((item) => item.id === id);
+  if (!entry) return error('Ключ не найден.', 404, request);
+
+  if (entry.revoked) return json({ ok: true, key: publicKeyView(entry), alreadyRevoked: true }, 200, request);
+
+  if (entry.hash) {
+    try {
+      const raw = await env.KV.get(`apikey:${entry.hash}`);
+      if (raw) {
+        const record = JSON.parse(raw);
+        record.revoked = true;
+        record.revokedAt = Date.now();
+        await env.KV.put(`apikey:${entry.hash}`, JSON.stringify(record));
+      }
+    } catch {
+      // keep going: the index flag still blocks auth if the record is unreadable
+    }
+  }
+
+  entry.revoked = true;
+  entry.revokedAt = Date.now();
+  await writeKeyIndex(env, auth.username, index);
+  return json({ ok: true, key: publicKeyView(entry) }, 200, request);
+}
+
+function extractPresentedKey(request) {
+  const authz = request.headers.get('Authorization') || '';
+  const match = authz.match(/^Bearer\s+(\S+)$/i);
+  if (match) return match[1].trim();
+  const fromHeader = request.headers.get('x-api-key');
+  if (fromHeader && fromHeader.trim()) return fromHeader.trim();
+  return '';
+}
+
+async function authenticateApiKey(request, env) {
+  const presented = extractPresentedKey(request);
+  if (!presented) {
+    return {
+      error: gwError(
+        'API-ключ не передан. Добавь заголовок "Authorization: Bearer sk-703070-..." (или x-api-key). Создать ключ: https://api.703070.xyz/#account',
+        401,
+        'invalid_request_error',
+        'missing_api_key'
+      ),
+    };
+  }
+  if (!presented.startsWith(GW_KEY_PREFIX)) {
+    return {
+      error: gwError(
+        `Неверный формат ключа. Ожидается ключ вида ${GW_KEY_PREFIX}…, выданный на https://api.703070.xyz/`,
+        401,
+        'invalid_request_error',
+        'invalid_api_key'
+      ),
+    };
+  }
+
+  const hash = await sha256Hex(presented);
+  let raw = null;
+  try {
+    raw = await env.KV.get(`apikey:${hash}`);
+  } catch {
+    return {
+      error: gwError('Хранилище ключей временно недоступно. Попробуй позже.', 503, 'server_error', 'kv_unavailable'),
+    };
+  }
+  if (!raw) {
+    return {
+      error: gwError(
+        'Ключ не найден. Возможно, он был отозван или скопирован с ошибкой.',
+        401,
+        'invalid_request_error',
+        'invalid_api_key'
+      ),
+    };
+  }
+
+  let record;
+  try {
+    record = JSON.parse(raw);
+  } catch {
+    return { error: gwError('Повреждённая запись ключа. Создай новый ключ.', 500, 'server_error') };
+  }
+  if (record.revoked) {
+    return {
+      error: gwError('Ключ отозван. Создай новый ключ в кабинете.', 401, 'invalid_request_error', 'api_key_revoked'),
+    };
+  }
+  return { record, hash, keyId: record.id, username: record.username };
+}
+
+function touchKey(ctx, env, record, hash) {
+  const now = Date.now();
+  if (record.lastUsedAt && now - record.lastUsedAt < GW_LAST_USED_THROTTLE_MS) return;
+
+  const task = (async () => {
+    try {
+      const raw = await env.KV.get(`apikey:${hash}`);
+      if (!raw) return;
+      const fresh = JSON.parse(raw);
+      if (fresh.revoked) return;
+      fresh.lastUsedAt = now;
+      await env.KV.put(`apikey:${hash}`, JSON.stringify(fresh));
+
+      const index = await readKeyIndex(env, fresh.username);
+      const position = index.findIndex((item) => item.id === fresh.id);
+      if (position >= 0) {
+        index[position].lastUsedAt = now;
+        await writeKeyIndex(env, fresh.username, index);
+      }
+    } catch {
+      // lastUsedAt is best-effort
+    }
+  })();
+
+  if (ctx && typeof ctx.waitUntil === 'function') {
+    try {
+      ctx.waitUntil(task);
+    } catch {
+      // ignore
+    }
+  }
+}
+
+function normalizeUpstreamError(raw) {
+  if (typeof raw === 'string') return { message: raw.slice(0, 400), type: 'upstream_error' };
+  if (raw && typeof raw === 'object') {
+    const message =
+      typeof raw.message === 'string'
+        ? raw.message
+        : raw.error && typeof raw.error.message === 'string'
+          ? raw.error.message
+          : 'Upstream вернул ошибку.';
+    return {
+      message: String(message).slice(0, 600),
+      type: typeof raw.type === 'string' ? raw.type : 'upstream_error',
+      ...(raw.code ? { code: raw.code } : {}),
+    };
+  }
+  return { message: 'Upstream вернул ошибку.', type: 'upstream_error' };
+}
+
+async function proxyToUpstream(request, env, upstreamPath, extraHeaders = {}, bodyText = null) {
+  const cfg = upstreamConfig(env);
+  if (!cfg.configured) {
+    return gwError(
+      'Upstream не настроен: задай секреты UPSTREAM_BASE_URL и UPSTREAM_API_KEY в Worker-е voice-chat-api. Пока они пусты, шлюз работает в режиме встроенного Gemini-адаптера (если задан GEMINI_API_KEY).',
+      503,
+      'server_error',
+      'upstream_not_configured'
+    );
+  }
+
+  let path = upstreamPath;
+  if (cfg.base.endsWith('/v1') && path.startsWith('/v1/')) path = path.slice(3);
+  const requestUrl = new URL(request.url);
+  const target = cfg.base + path + (requestUrl.search || '');
+
+  const headers = new Headers();
+  headers.set('Content-Type', request.headers.get('Content-Type') || 'application/json');
+  headers.set('Accept', request.headers.get('Accept') || 'application/json');
+  headers.set('Authorization', `Bearer ${cfg.key}`);
+  headers.set('x-api-key', cfg.key);
+  headers.set('User-Agent', `703070-gateway/${GW_VERSION} (+https://api.703070.xyz)`);
+  const anthropicVersion = request.headers.get('anthropic-version');
+  if (anthropicVersion) headers.set('anthropic-version', anthropicVersion);
+  const anthropicBeta = request.headers.get('anthropic-beta');
+  if (anthropicBeta) headers.set('anthropic-beta', anthropicBeta);
+
+  let payload = bodyText;
+  if (payload == null && request.method !== 'GET' && request.method !== 'HEAD') {
+    try {
+      payload = await request.text();
+    } catch {
+      payload = '';
+    }
+  }
+
+  let upstream;
+  try {
+    upstream = await fetch(target, {
+      method: request.method,
+      headers,
+      body: payload == null || payload === '' ? undefined : payload,
+      redirect: 'follow',
+    });
+  } catch (err) {
+    console.error('upstream fetch failed', err && err.message);
+    return gwError(
+      `Не удалось связаться с upstream (${cfg.host}). Проверь UPSTREAM_BASE_URL и доступность провайдера.`,
+      502,
+      'upstream_error',
+      'upstream_unreachable',
+      extraHeaders
+    );
+  }
+
+  const contentType = (upstream.headers.get('Content-Type') || '').toLowerCase();
+  const baseHeaders = { ...gwCors(), ...extraHeaders, 'x-703070-upstream': 'proxy' };
+
+  if (contentType.includes('text/event-stream')) {
+    return new Response(upstream.body, {
+      status: upstream.status,
+      headers: {
+        ...baseHeaders,
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache, no-transform',
+        'X-Accel-Buffering': 'no',
+      },
+    });
+  }
+
+  let text = '';
+  try {
+    text = await upstream.text();
+  } catch {
+    text = '';
+  }
+  if (cfg.key && text.includes(cfg.key)) text = text.split(cfg.key).join('[redacted]');
+
+  if (upstream.ok) {
+    return new Response(text, {
+      status: upstream.status,
+      headers: {
+        ...baseHeaders,
+        'Content-Type': upstream.headers.get('Content-Type') || 'application/json; charset=utf-8',
+        'Cache-Control': 'no-store',
+      },
+    });
+  }
+
+  let parsed = null;
+  try {
+    parsed = text ? JSON.parse(text) : null;
+  } catch {
+    parsed = null;
+  }
+
+  if (parsed && parsed.error) {
+    return gwJson({ error: normalizeUpstreamError(parsed.error) }, upstream.status, baseHeaders);
+  }
+  const detail = parsed && (parsed.message || parsed.detail) ? String(parsed.message || parsed.detail) : text;
+  const message = detail
+    ? `Upstream вернул ошибку ${upstream.status}: ${detail.slice(0, 400)}`
+    : `Upstream вернул ошибку ${upstream.status}.`;
+  return gwError(message, upstream.status >= 400 ? upstream.status : 502, 'upstream_error', 'upstream_error', baseHeaders);
+}
+
+// ---- built-in Gemini adapter (used when UPSTREAM_* secrets are not set) ----
+
+function geminiModel(env) {
+  return (env.GEMINI_MODEL || 'gemini-3.1-flash-lite').trim();
+}
+
+function textFromContent(content) {
+  if (typeof content === 'string') return content;
+  if (Array.isArray(content)) {
+    return content
+      .filter((part) => part && part.type === 'text' && typeof part.text === 'string')
+      .map((part) => part.text)
+      .join('\n');
+  }
+  return '';
+}
+
+function dataUrlToInline(url) {
+  const match = /^data:([^;,]+);base64,(.+)$/i.exec(String(url || '').trim());
+  if (!match) return null;
+  return { mimeType: match[1], data: match[2] };
+}
+
+async function geminiPartsFromContent(content) {
+  if (typeof content === 'string') {
+    return content.trim() ? [{ text: content }] : [];
+  }
+  if (!Array.isArray(content)) return [];
+  const parts = [];
+  for (const raw of content) {
+    if (!raw || typeof raw !== 'object') continue;
+    if (raw.type === 'text' && typeof raw.text === 'string' && raw.text.trim()) {
+      parts.push({ text: raw.text });
+      continue;
+    }
+    const url =
+      raw.type === 'image_url'
+        ? (raw.image_url && (raw.image_url.url || raw.image_url)) || ''
+        : raw.type === 'input_image'
+          ? raw.image_url || ''
+          : '';
+    if (typeof url !== 'string' || !url) continue;
+    const inline = dataUrlToInline(url);
+    if (inline) {
+      parts.push({ inlineData: inline });
+      continue;
+    }
+    if (/^https?:\/\//i.test(url)) {
+      try {
+        const resp = await fetch(url);
+        if (resp.ok) {
+          const buffer = await resp.arrayBuffer();
+          if (buffer.byteLength <= 5 * 1024 * 1024) {
+            parts.push({
+              inlineData: {
+                mimeType: resp.headers.get('Content-Type') || 'image/jpeg',
+                data: bytesToBase64(new Uint8Array(buffer)),
+              },
+            });
+          }
+        }
+      } catch {
+        // skip unreachable image
+      }
+    }
+  }
+  return parts;
+}
+
+async function messagesToGemini(messages) {
+  const contents = [];
+  const systemParts = [];
+  for (const message of messages) {
+    if (!message || typeof message !== 'object') continue;
+    const role = message.role;
+    if (role === 'system' || role === 'developer') {
+      const text = textFromContent(message.content);
+      if (text.trim()) systemParts.push(text.trim());
+      continue;
+    }
+    const parts = await geminiPartsFromContent(message.content);
+    if (parts.length === 0) continue;
+    const target = role === 'assistant' ? 'model' : 'user';
+    const last = contents[contents.length - 1];
+    if (last && last.role === target) {
+      last.parts.push(...parts);
+    } else {
+      contents.push({ role: target, parts });
+    }
+  }
+  return { contents, systemInstruction: systemParts.join('\n\n') };
+}
+
+function resolveGeminiModel(env, requested) {
+  const fallback = geminiModel(env);
+  if (typeof requested !== 'string' || !requested.trim()) return fallback;
+  const model = requested.trim();
+  if (/^gemini-/i.test(model)) return model;
+  if (/^(models\/)?gemini/i.test(model)) return model.replace(/^models\//, '');
+  return fallback;
+}
+
+function geminiFinishReason(candidate) {
+  const reason = (candidate && candidate.finishReason) || '';
+  if (reason === 'MAX_TOKENS') return 'length';
+  if (reason === 'SAFETY' || reason === 'PROHIBITED_CONTENT' || reason === 'BLOCKLIST') return 'content_filter';
+  return 'stop';
+}
+
+function geminiUsage(metadata) {
+  const prompt = (metadata && metadata.promptTokenCount) || 0;
+  const completion = (metadata && metadata.candidatesTokenCount) || 0;
+  const total = (metadata && metadata.totalTokenCount) || prompt + completion;
+  return { prompt_tokens: prompt, completion_tokens: completion, total_tokens: total };
+}
+
+async function geminiChat(request, env, body, extraHeaders) {
+  if (!env.GEMINI_API_KEY) {
+    return gwError(
+      'Upstream не настроен: задай секреты UPSTREAM_BASE_URL и UPSTREAM_API_KEY (или GEMINI_API_KEY для встроенного адаптера) в Worker-е voice-chat-api.',
+      503,
+      'server_error',
+      'upstream_not_configured',
+      extraHeaders
+    );
+  }
+
+  const messages = Array.isArray(body.messages) ? body.messages : null;
+  if (!messages || messages.length === 0) {
+    return gwError('Поле "messages" обязательно и должно быть непустым массивом.', 400, 'invalid_request_error', 'invalid_messages', extraHeaders);
+  }
+
+  const { contents, systemInstruction } = await messagesToGemini(messages);
+  if (contents.length === 0) {
+    return gwError('Не удалось извлечь текст из messages.', 400, 'invalid_request_error', 'empty_messages', extraHeaders);
+  }
+
+  const model = resolveGeminiModel(env, body.model);
+  const generationConfig = {};
+  const temperature = body.temperature;
+  if (typeof temperature === 'number' && temperature >= 0 && temperature <= 2) generationConfig.temperature = temperature;
+  const topP = typeof body.top_p === 'number' ? body.top_p : null;
+  if (topP !== null && topP >= 0 && topP <= 1) generationConfig.topP = topP;
+  const maxTokens = body.max_completion_tokens || body.max_tokens;
+  if (Number.isFinite(maxTokens) && maxTokens > 0) generationConfig.maxOutputTokens = Math.min(Math.floor(maxTokens), 8192);
+  const stop = body.stop;
+  if (typeof stop === 'string' && stop) generationConfig.stopSequences = [stop];
+  else if (Array.isArray(stop)) generationConfig.stopSequences = stop.filter((s) => typeof s === 'string').slice(0, 4);
+
+  const nativeBody = { contents };
+  if (systemInstruction) nativeBody.systemInstruction = { parts: [{ text: systemInstruction }] };
+  if (Object.keys(generationConfig).length > 0) nativeBody.generationConfig = generationConfig;
+
+  const wantsStream = Boolean(body.stream);
+  const endpoint =
+    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:` +
+    (wantsStream ? 'streamGenerateContent?alt=sse' : 'generateContent');
+
+  let upstream;
+  try {
+    upstream = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': env.GEMINI_API_KEY },
+      body: JSON.stringify(nativeBody),
+    });
+  } catch {
+    return gwError('Не удалось связаться с Gemini API.', 502, 'upstream_error', 'upstream_unreachable', extraHeaders);
+  }
+
+  if (!upstream.ok) {
+    let detail = '';
+    try {
+      const text = await upstream.text();
+      const parsed = text ? JSON.parse(text) : null;
+      detail = extractErrorMessage(parsed) || text.slice(0, 200);
+    } catch {
+      detail = '';
+    }
+    const status = upstream.status === 429 ? 429 : upstream.status === 401 || upstream.status === 403 ? 502 : 502;
+    return gwError(
+      `Gemini API вернул ошибку ${upstream.status}.${detail ? ` ${detail}` : ''}`,
+      status,
+      upstream.status === 429 ? 'rate_limit_error' : 'upstream_error',
+      'upstream_error',
+      extraHeaders
+    );
+  }
+
+  const id = `chatcmpl-${randomHex(12)}`;
+  const created = Math.floor(Date.now() / 1000);
+  const headers = {
+    ...gwCors(),
+    ...extraHeaders,
+    'x-703070-upstream': 'gemini-fallback',
+  };
+
+  if (!wantsStream) {
+    let data = null;
+    try {
+      const text = await upstream.text();
+      data = text ? JSON.parse(text) : null;
+    } catch {
+      data = null;
+    }
+    const candidate = data && data.candidates && data.candidates[0];
+    const parts = (candidate && candidate.content && candidate.content.parts) || [];
+    let content = '';
+    for (const part of parts) {
+      if (part && typeof part.text === 'string' && part.thought !== true) content += part.text;
+    }
+    if (!content.trim()) {
+      const reason = (candidate && candidate.finishReason) || '';
+      return gwError(
+        `Gemini вернул пустой ответ${reason ? ` (finishReason: ${reason})` : ''}.`,
+        502,
+        'upstream_error',
+        'empty_completion',
+        extraHeaders
+      );
+    }
+    return gwJson(
+      {
+        id,
+        object: 'chat.completion',
+        created,
+        model,
+        choices: [
+          {
+            index: 0,
+            message: { role: 'assistant', content: content.trim() },
+            finish_reason: geminiFinishReason(candidate),
+            logprobs: null,
+          },
+        ],
+        usage: geminiUsage(data && data.usageMetadata),
+        system_fingerprint: '703070-gemini-fallback',
+      },
+      200,
+      headers
+    );
+  }
+
+  const encoder = new TextEncoder();
+  const sse = (obj) => encoder.encode(`data: ${JSON.stringify(obj)}\n\n`);
+  const chunk = (delta, finishReason = null) => ({
+    id,
+    object: 'chat.completion.chunk',
+    created,
+    model,
+    choices: [{ index: 0, delta, finish_reason: finishReason, logprobs: null }],
+    system_fingerprint: '703070-gemini-fallback',
+  });
+
+  const reader = upstream.body.getReader();
+  const stream = new ReadableStream({
+    async start(controller) {
+      let closed = false;
+      const push = (payload) => {
+        if (closed) return;
+        try {
+          controller.enqueue(payload);
+        } catch {
+          closed = true;
+        }
+      };
+      try {
+        push(sse(chunk({ role: 'assistant', content: '' })));
+        const decoder = new TextDecoder();
+        let buffer = '';
+        let finishReason = 'stop';
+        let usage = null;
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          let newlineIndex;
+          while ((newlineIndex = buffer.indexOf('\n')) >= 0) {
+            const line = buffer.slice(0, newlineIndex).replace(/\r$/, '');
+            buffer = buffer.slice(newlineIndex + 1);
+            if (!line.startsWith('data:')) continue;
+            const payloadText = line.slice(5).trim();
+            if (!payloadText || payloadText === '[DONE]') continue;
+            let parsed;
+            try {
+              parsed = JSON.parse(payloadText);
+            } catch {
+              continue;
+            }
+            if (parsed && parsed.usageMetadata) usage = parsed.usageMetadata;
+            const candidate = parsed && parsed.candidates && parsed.candidates[0];
+            const parts = (candidate && candidate.content && candidate.content.parts) || [];
+            let text = '';
+            for (const part of parts) {
+              if (part && typeof part.text === 'string' && part.thought !== true) text += part.text;
+            }
+            if (text) push(sse(chunk({ content: text })));
+            if (candidate && candidate.finishReason) finishReason = geminiFinishReason(candidate);
+          }
+        }
+        const finalChunk = chunk({}, finishReason);
+        if (usage) finalChunk.usage = geminiUsage(usage);
+        push(sse(finalChunk));
+        push(encoder.encode('data: [DONE]\n\n'));
+      } catch {
+        push(encoder.encode(`data: ${JSON.stringify({ error: { message: 'Поток Gemini прервался.', type: 'upstream_error' } })}\n\n`));
+        push(encoder.encode('data: [DONE]\n\n'));
+      } finally {
+        try {
+          controller.close();
+        } catch {
+          // already closed
+        }
+      }
+    },
+    cancel() {
+      try {
+        reader.cancel();
+      } catch {
+        // ignore
+      }
+    },
+  });
+
+  return new Response(stream, {
+    status: 200,
+    headers: {
+      ...headers,
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-cache, no-transform',
+      'X-Accel-Buffering': 'no',
+    },
+  });
+}
+
+const GW_STATIC_MODELS = [
+  { id: 'gemini-3.1-flash-lite', owned_by: 'google' },
+  { id: 'gemini-2.5-flash', owned_by: 'google' },
+  { id: 'gemini-2.5-pro', owned_by: 'google' },
+];
+
+async function listModels(env) {
+  const cfg = upstreamConfig(env);
+  const created = Math.floor(Date.now() / 1000);
+
+  if (cfg.configured) {
+    try {
+      const resp = await fetch(`${cfg.base}${cfg.base.endsWith('/v1') ? '' : '/v1'}/models`, {
+        headers: {
+          Authorization: `Bearer ${cfg.key}`,
+          'x-api-key': cfg.key,
+          Accept: 'application/json',
+          'User-Agent': `703070-gateway/${GW_VERSION}`,
+        },
+      });
+      if (resp.ok) {
+        const data = await resp.json();
+        const items = Array.isArray(data && data.data) ? data.data : Array.isArray(data) ? data : [];
+        const mapped = items
+          .map((item) => ({
+            id: item && (item.id || item.name || item.model),
+            object: 'model',
+            created: (item && item.created) || created,
+            owned_by: (item && (item.owned_by || item.owned)) || 'upstream',
+          }))
+          .filter((item) => item.id);
+        if (mapped.length > 0) return { models: mapped, source: 'upstream' };
+      }
+      return { models: [], source: 'upstream-error', upstreamStatus: resp.status };
+    } catch {
+      return { models: [], source: 'upstream-unreachable' };
+    }
+  }
+
+  if (env.GEMINI_API_KEY) {
+    try {
+      const cached = await env.KV.get('cache:gemini:models');
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        if (Array.isArray(parsed) && parsed.length) return { models: parsed, source: 'gemini-fallback' };
+      }
+    } catch {
+      // ignore cache errors
+    }
+    try {
+      const resp = await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200', {
+        headers: { 'x-goog-api-key': env.GEMINI_API_KEY },
+      });
+      if (resp.ok) {
+        const data = await resp.json();
+        const items = (Array.isArray(data && data.models) ? data.models : [])
+          .filter((model) => {
+            const methods = model.supportedGenerationMethods || [];
+            return methods.includes('generateContent') && /gemini/i.test(model.name || '');
+          })
+          .map((model) => ({
+            id: String(model.name || '').replace(/^models\//, ''),
+            object: 'model',
+            created,
+            owned_by: 'google',
+          }))
+          .filter((model) => model.id);
+        if (items.length > 0) {
+          try {
+            await env.KV.put('cache:gemini:models', JSON.stringify(items), { expirationTtl: 3600 });
+          } catch {
+            // cache is best-effort
+          }
+          return { models: items, source: 'gemini-fallback' };
+        }
+      }
+    } catch {
+      // fall through to static list
+    }
+    return { models: GW_STATIC_MODELS.map((m) => ({ id: m.id, object: 'model', created, owned_by: m.owned_by })), source: 'gemini-fallback' };
+  }
+
+  return { models: [], source: 'unconfigured' };
+}
+
+async function handleModels(request, env) {
+  const auth = await authenticateApiKey(request, env);
+  if (auth.error) return auth.error;
+
+  const result = await listModels(env);
+  if (result.models.length === 0) {
+    const hint =
+      result.source === 'unconfigured'
+        ? 'Upstream не настроен: задай секреты UPSTREAM_BASE_URL и UPSTREAM_API_KEY (или GEMINI_API_KEY).'
+        : result.source === 'upstream-error'
+          ? `Upstream ответил статусом ${result.upstreamStatus} на запрос списка моделей.`
+          : 'Не удалось получить список моделей у провайдера.';
+    return gwError(hint, 503, 'server_error', 'models_unavailable');
+  }
+  return gwJson({ object: 'list', data: result.models }, 200, { 'x-703070-upstream': result.source });
+}
+
+function gatewayHeaders(env, limits, used, headerUpstream) {
+  return {
+    'x-ratelimit-limit-requests': String(limits.hourly),
+    'x-ratelimit-remaining-requests': String(Math.max(0, limits.hourly - (used.hour + 1))),
+    'x-703070-upstream': headerUpstream,
+    'x-703070-version': GW_VERSION,
+  };
+}
+
+async function handleChatCompletions(request, env, ctx) {
+  const auth = await authenticateApiKey(request, env);
+  if (auth.error) return auth.error;
+
+  const usage = await checkUsage(env, auth.keyId);
+  if (!usage.ok) {
+    const human = usage.scope === 'hour' ? 'часовой' : 'суточный';
+    return gwError(
+      `Превышен ${human} лимит запросов для этого ключа: ${usage.limit}. Попробуй снова позже.`,
+      429,
+      'rate_limit_error',
+      'rate_limit_exceeded',
+      {
+        'Retry-After': String(usage.retryAfter),
+        'x-ratelimit-limit-requests': String(usage.limit),
+        'x-ratelimit-remaining-requests': '0',
+      }
+    );
+  }
+
+  let bodyText = '';
+  try {
+    bodyText = await request.text();
+  } catch {
+    bodyText = '';
+  }
+  if (!bodyText.trim()) {
+    return gwError('Тело запроса пустое: ожидается JSON в формате OpenAI Chat Completions.', 400, 'invalid_request_error', 'empty_body');
+  }
+  let body;
+  try {
+    body = JSON.parse(bodyText);
+  } catch {
+    return gwError('Некорректный JSON в теле запроса.', 400, 'invalid_request_error', 'invalid_json');
+  }
+  if (!body || typeof body !== 'object') {
+    return gwError('Тело запроса должно быть JSON-объектом.', 400, 'invalid_request_error', 'invalid_json');
+  }
+
+  const mode = gatewayMode(env);
+  if (mode === 'unconfigured') {
+    return gwError(
+      'Шлюз не настроен: администратору нужно задать секреты UPSTREAM_BASE_URL и UPSTREAM_API_KEY (или GEMINI_API_KEY) в Cloudflare Worker voice-chat-api.',
+      503,
+      'server_error',
+      'upstream_not_configured'
+    );
+  }
+
+  touchKey(ctx, env, auth.record, auth.hash);
+  const headers = gatewayHeaders(env, usage.limits, usage.used, mode === 'upstream-proxy' ? 'proxy' : 'gemini-fallback');
+
+  if (ctx && typeof ctx.waitUntil === 'function') {
+    try {
+      ctx.waitUntil(commitUsage(env, auth.keyId));
+    } catch {
+      // ignore
+    }
+  } else {
+    await commitUsage(env, auth.keyId);
+  }
+
+  if (mode === 'upstream-proxy') {
+    return proxyToUpstream(request, env, '/v1/chat/completions', headers, bodyText);
+  }
+  return geminiChat(request, env, body, headers);
+}
+
+async function handlePassthrough(request, env, ctx, path) {
+  const auth = await authenticateApiKey(request, env);
+  if (auth.error) return auth.error;
+
+  const mode = gatewayMode(env);
+  if (mode !== 'upstream-proxy') {
+    return gwError(
+      `${path} доступен только в режиме upstream-proxy. Задай секреты UPSTREAM_BASE_URL и UPSTREAM_API_KEY (провайдер, поддерживающий этот API). Сейчас активен режим: ${mode}.`,
+      501,
+      'server_error',
+      'not_implemented'
+    );
+  }
+
+  const usage = await checkUsage(env, auth.keyId);
+  if (!usage.ok) {
+    const human = usage.scope === 'hour' ? 'часовой' : 'суточный';
+    return gwError(`Превышен ${human} лимит запросов для этого ключа: ${usage.limit}.`, 429, 'rate_limit_error', 'rate_limit_exceeded', {
+      'Retry-After': String(usage.retryAfter),
+    });
+  }
+
+  let bodyText = '';
+  if (request.method !== 'GET' && request.method !== 'HEAD') {
+    try {
+      bodyText = await request.text();
+    } catch {
+      bodyText = '';
+    }
+  }
+
+  touchKey(ctx, env, auth.record, auth.hash);
+  const headers = gatewayHeaders(env, usage.limits, usage.used, 'proxy');
+  if (ctx && typeof ctx.waitUntil === 'function') {
+    try {
+      ctx.waitUntil(commitUsage(env, auth.keyId));
+    } catch {
+      // ignore
+    }
+  } else {
+    await commitUsage(env, auth.keyId);
+  }
+  return proxyToUpstream(request, env, path, headers, bodyText);
+}
+
+async function handleGatewayConfig(request, env) {
+  const cfg = upstreamConfig(env);
+  let modelIds = [];
+  try {
+    const result = await listModels(env);
+    modelIds = result.models.map((model) => model.id).slice(0, 24);
+  } catch {
+    modelIds = [];
+  }
+  return gwJson({
+    ok: true,
+    service: '703070 API Gateway',
+    version: GW_VERSION,
+    baseUrl: 'https://api.703070.xyz/v1',
+    mode: gatewayMode(env),
+    upstream: { configured: cfg.configured, host: cfg.configured ? cfg.host : null },
+    limits: gatewayLimits(env),
+    models: modelIds,
+    requireUpstreamSecrets: !cfg.configured,
+  });
+}
+
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const path = url.pathname.replace(/\/+$/, '') || '/';
 
     if (request.method === 'OPTIONS') {
+      if (path === '/' || path.startsWith('/v1') || path === '/api/config') {
+        return new Response(null, { status: 204, headers: gwCors() });
+      }
       return new Response(null, { status: 204, headers: corsHeaders(request) });
     }
 
     try {
+      if (path === '/' || path === '/docs' || path === '/index.html') {
+        if (request.method !== 'GET' && request.method !== 'HEAD') {
+          return gwError('Method not allowed', 405, 'invalid_request_error', 'method_not_allowed');
+        }
+        return htmlResponse(LANDING_HTML);
+      }
+
+      if (path === '/api/config' && request.method === 'GET') {
+        return await handleGatewayConfig(request, env);
+      }
+
+      if (path === '/v1/models' && (request.method === 'GET' || request.method === 'HEAD')) {
+        return await handleModels(request, env);
+      }
+
+      if (path === '/v1/chat/completions') {
+        if (request.method !== 'POST') return gwError('Method not allowed: используй POST.', 405, 'invalid_request_error', 'method_not_allowed');
+        return await handleChatCompletions(request, env, ctx);
+      }
+
+      if (path === '/v1/responses' || path === '/v1/messages') {
+        if (request.method !== 'POST') return gwError('Method not allowed: используй POST.', 405, 'invalid_request_error', 'method_not_allowed');
+        return await handlePassthrough(request, env, ctx, path);
+      }
+
+      if (path.startsWith('/v1/')) {
+        return gwError(`Неизвестный endpoint ${path}. Доступны: /v1/models, /v1/chat/completions, /v1/responses, /v1/messages.`, 404, 'invalid_request_error', 'unknown_endpoint');
+      }
+    } catch (err) {
+      console.error('gateway error', err);
+      return gwError('Внутренняя ошибка шлюза. Попробуй позже.', 500, 'server_error', 'internal_error');
+    }
+
+    try {
       if (path === '/api/health' && request.method === 'GET') {
-        return json({ ok: true, service: 'voice-chat-api', time: new Date().toISOString() }, 200, request);
+        const cfg = upstreamConfig(env);
+        return json(
+          {
+            ok: true,
+            service: 'voice-chat-api',
+            time: new Date().toISOString(),
+            gateway: {
+              version: GW_VERSION,
+              mode: gatewayMode(env),
+              upstreamConfigured: cfg.configured,
+              limits: gatewayLimits(env),
+              endpoints: ['/v1/models', '/v1/chat/completions', '/v1/responses', '/v1/messages'],
+            },
+          },
+          200,
+          request
+        );
       }
 
       if (!path.startsWith('/api/')) {
@@ -862,6 +2029,22 @@ export default {
       if (path === '/api/state') {
         if (request.method === 'GET') return await handleGetState(request, env);
         if (request.method === 'PUT') return await handlePutState(request, env);
+        return error('Method not allowed', 405, request);
+      }
+
+      if (path === '/api/keys') {
+        if (request.method === 'GET') return await handleListKeys(request, env);
+        if (request.method === 'POST') return await handleCreateKey(request, env);
+        return error('Method not allowed', 405, request);
+      }
+
+      const keyRoute = path.match(/^\/api\/keys\/([A-Za-z0-9_-]{1,64})(\/revoke)?$/);
+      if (keyRoute) {
+        const keyId = keyRoute[1];
+        const isRevoke = Boolean(keyRoute[2]);
+        if (request.method === 'DELETE' || (isRevoke && request.method === 'POST')) {
+          return await handleRevokeKey(request, env, keyId);
+        }
         return error('Method not allowed', 405, request);
       }
 

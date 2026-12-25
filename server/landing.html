@@ -1,0 +1,917 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>703070 API Gateway — OpenAI-совместимый API за один ключ</title>
+<meta name="description" content="Регистрация на 703070.xyz, API-ключ sk-703070-… и OpenAI-совместимый endpoint https://api.703070.xyz/v1 для твоих проектов.">
+<meta name="color-scheme" content="light">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --paper:#f4efe4;
+    --paper-2:#efe9dc;
+    --ink:#12100e;
+    --ink-soft:#4b453d;
+    --accent:#e8442a;
+    --accent-soft:#fde8e2;
+    --line:2px solid var(--ink);
+    --mono:'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --sans:'Manrope', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+    --shadow:6px 6px 0 var(--ink);
+    --shadow-sm:4px 4px 0 var(--ink);
+  }
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  body{
+    margin:0;
+    background-color:var(--paper);
+    background-image:radial-gradient(rgba(18,16,14,.055) 1px, transparent 1px);
+    background-size:4px 4px;
+    color:var(--ink);
+    font-family:var(--sans);
+    font-size:16px;
+    line-height:1.55;
+    -webkit-font-smoothing:antialiased;
+  }
+  a{color:var(--ink);text-decoration-thickness:2px;text-underline-offset:3px}
+  a:hover{color:var(--accent)}
+  code,pre,.mono{font-family:var(--mono)}
+  .wrap{max-width:1180px;margin:0 auto;padding:0 24px}
+  .hairline{height:2px;background:var(--ink)}
+
+  /* ---------- top bar ---------- */
+  .topbar{
+    position:sticky;top:0;z-index:40;
+    background:rgba(244,239,228,.94);
+    backdrop-filter:blur(6px);
+    border-bottom:var(--line);
+  }
+  .topbar-in{display:flex;align-items:center;gap:24px;min-height:62px;flex-wrap:wrap}
+  .brand{
+    font-family:var(--mono);font-weight:700;font-size:15px;letter-spacing:.12em;
+    text-transform:uppercase;text-decoration:none;display:flex;align-items:center;gap:8px;
+  }
+  .brand .mark{
+    width:22px;height:22px;background:var(--accent);border:2px solid var(--ink);
+    display:inline-block;position:relative;
+  }
+  .brand .mark::after{
+    content:"";position:absolute;inset:5px;background:var(--paper);
+  }
+  .nav{display:flex;gap:22px;flex-wrap:wrap;margin-left:auto;align-items:center}
+  .nav a{
+    font-family:var(--mono);font-size:12px;letter-spacing:.08em;text-transform:uppercase;
+    text-decoration:none;border-bottom:2px solid transparent;padding-bottom:2px;
+  }
+  .nav a:hover{border-bottom-color:var(--accent);color:var(--ink)}
+  .pill{
+    font-family:var(--mono);font-size:11px;letter-spacing:.08em;text-transform:uppercase;
+    border:2px solid var(--ink);padding:4px 9px;background:var(--paper);
+    display:inline-flex;align-items:center;gap:7px;white-space:nowrap;
+  }
+  .pill .dot{width:8px;height:8px;background:var(--ink);border-radius:50%}
+  .pill.ok .dot{background:var(--accent)}
+  .pill.warn .dot{background:#b58c00}
+
+  /* ---------- hero ---------- */
+  .hero{padding:64px 0 48px;border-bottom:var(--line)}
+  .hero-grid{display:grid;grid-template-columns:1.15fr .85fr;gap:48px;align-items:start}
+  .eyebrow{
+    font-family:var(--mono);font-size:12px;letter-spacing:.22em;text-transform:uppercase;
+    color:var(--accent);margin:0 0 18px;display:flex;align-items:center;gap:10px;
+  }
+  .eyebrow::before{content:"";width:34px;height:2px;background:var(--accent);display:inline-block}
+  h1{
+    font-size:clamp(34px,5.2vw,62px);line-height:1.02;letter-spacing:-.03em;
+    font-weight:800;margin:0 0 20px;
+  }
+  h1 em{font-style:normal;color:var(--accent)}
+  .lede{font-size:18px;max-width:52ch;color:var(--ink-soft);margin:0 0 28px}
+  .baseurl{
+    display:flex;align-items:center;gap:14px;flex-wrap:wrap;
+    border:var(--line);background:var(--paper-2);padding:14px 16px;box-shadow:var(--shadow-sm);
+    margin-bottom:26px;
+  }
+  .baseurl .label{font-family:var(--mono);font-size:11px;letter-spacing:.16em;text-transform:uppercase;color:var(--ink-soft)}
+  .baseurl code{font-size:15px;font-weight:700;letter-spacing:-.01em}
+  .hero-actions{display:flex;gap:14px;flex-wrap:wrap}
+
+  .btn{
+    font-family:var(--mono);font-size:13px;letter-spacing:.06em;text-transform:uppercase;
+    font-weight:700;padding:12px 20px;border:var(--line);background:var(--paper);color:var(--ink);
+    cursor:pointer;text-decoration:none;display:inline-flex;align-items:center;gap:8px;
+    transition:transform .08s ease, box-shadow .08s ease, background .12s ease;
+    box-shadow:var(--shadow-sm);
+  }
+  .btn:hover{transform:translate(-1px,-1px);box-shadow:5px 5px 0 var(--ink);color:var(--ink)}
+  .btn:active{transform:translate(2px,2px);box-shadow:1px 1px 0 var(--ink)}
+  .btn.primary{background:var(--accent);color:#fff}
+  .btn.primary:hover{background:#d13a22;color:#fff}
+  .btn.ghost{box-shadow:none;padding:8px 12px;font-size:11px}
+  .btn.ghost:hover{box-shadow:3px 3px 0 var(--ink)}
+  .btn:disabled{opacity:.45;cursor:not-allowed;transform:none;box-shadow:var(--shadow-sm)}
+
+  .terminal{border:var(--line);background:#12100e;color:#f4efe4;box-shadow:var(--shadow);overflow:hidden}
+  .terminal-head{
+    display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:2px solid #2a2622;
+    font-family:var(--mono);font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:#b9b1a4;
+  }
+  .terminal-head .sq{width:10px;height:10px;border:2px solid var(--accent);display:inline-block}
+  .terminal pre{
+    margin:0;padding:18px;font-size:12.5px;line-height:1.75;overflow-x:auto;white-space:pre;
+  }
+  .terminal .c-key{color:#ff8f78}
+  .terminal .c-str{color:#c9e37e}
+  .terminal .c-dim{color:#8b8577}
+  .terminal-foot{
+    border-top:2px solid #2a2622;padding:10px 14px;font-family:var(--mono);font-size:11px;
+    color:#8b8577;display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;
+  }
+
+  /* ---------- sections ---------- */
+  section.block{padding:56px 0;border-bottom:var(--line)}
+  .sec-head{display:flex;align-items:baseline;gap:18px;margin-bottom:34px;flex-wrap:wrap}
+  .sec-num{font-family:var(--mono);font-size:12px;letter-spacing:.18em;color:var(--accent);border:2px solid var(--accent);padding:2px 7px}
+  .sec-head h2{font-size:clamp(24px,3.2vw,36px);letter-spacing:-.025em;margin:0;font-weight:800}
+  .sec-head p{margin:0;color:var(--ink-soft);max-width:56ch;font-size:15px}
+
+  /* ---------- tabs / code ---------- */
+  .tabs{display:flex;gap:0;border:var(--line);border-bottom:none;background:var(--paper-2);flex-wrap:wrap}
+  .tab{
+    font-family:var(--mono);font-size:12px;letter-spacing:.1em;text-transform:uppercase;
+    padding:11px 18px;border:none;border-right:var(--line);background:transparent;cursor:pointer;color:var(--ink-soft);
+  }
+  .tab[aria-selected="true"]{background:var(--ink);color:var(--paper)}
+  .tab:last-child{border-right:none}
+  .code-panel{border:var(--line);background:#12100e;color:#f4efe4;position:relative;box-shadow:var(--shadow-sm)}
+  .code-panel pre{margin:0;padding:22px;font-size:13px;line-height:1.7;overflow-x:auto}
+  .code-panel[hidden]{display:none}
+  .copy-floating{
+    position:absolute;top:10px;right:10px;background:#12100e;color:#f4efe4;border:2px solid #4b453d;
+    font-family:var(--mono);font-size:11px;letter-spacing:.08em;text-transform:uppercase;padding:6px 10px;cursor:pointer;
+  }
+  .copy-floating:hover{border-color:var(--accent);color:var(--accent)}
+
+  /* ---------- tables ---------- */
+  .table{border:var(--line);width:100%;border-collapse:collapse;background:var(--paper);box-shadow:var(--shadow-sm)}
+  .table th,.table td{border-bottom:2px solid var(--ink);padding:12px 14px;text-align:left;font-size:14px;vertical-align:top}
+  .table th{font-family:var(--mono);font-size:11px;letter-spacing:.14em;text-transform:uppercase;background:var(--paper-2)}
+  .table tr:last-child td{border-bottom:none}
+  .table td.mono{font-size:12.5px}
+  .method{
+    font-family:var(--mono);font-size:11px;font-weight:700;letter-spacing:.08em;
+    border:2px solid var(--ink);padding:2px 6px;display:inline-block;
+  }
+  .method.post{background:var(--accent);color:#fff;border-color:var(--ink)}
+  .method.get{background:var(--paper-2)}
+
+  /* ---------- cards ---------- */
+  .cards{display:grid;grid-template-columns:repeat(3,1fr);gap:22px}
+  .card{border:var(--line);background:var(--paper);padding:22px;box-shadow:var(--shadow-sm)}
+  .card .card-label{font-family:var(--mono);font-size:11px;letter-spacing:.16em;text-transform:uppercase;color:var(--ink-soft);margin-bottom:10px}
+  .card .card-value{font-size:30px;font-weight:800;letter-spacing:-.03em;line-height:1}
+  .card p{margin:12px 0 0;font-size:14px;color:var(--ink-soft)}
+
+  /* ---------- banner ---------- */
+  .banner{
+    border:var(--line);background:var(--accent-soft);padding:16px 18px;margin-top:26px;
+    display:flex;gap:14px;align-items:flex-start;box-shadow:var(--shadow-sm);
+  }
+  .banner .bang{font-family:var(--mono);font-weight:700;color:var(--accent);font-size:18px;line-height:1.2}
+  .banner strong{display:block;margin-bottom:4px}
+  .banner p{margin:0;font-size:14px;color:var(--ink-soft)}
+  .banner.hidden{display:none}
+
+  /* ---------- account ---------- */
+  .account-grid{display:grid;grid-template-columns:.85fr 1.15fr;gap:26px;align-items:start}
+  .panel{border:var(--line);background:var(--paper);box-shadow:var(--shadow)}
+  .panel-head{
+    border-bottom:var(--line);padding:14px 20px;display:flex;align-items:center;justify-content:space-between;gap:12px;
+    background:var(--paper-2);font-family:var(--mono);font-size:11px;letter-spacing:.16em;text-transform:uppercase;
+  }
+  .panel-body{padding:20px}
+  .field{margin-bottom:16px}
+  .field label{display:block;font-family:var(--mono);font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--ink-soft);margin-bottom:6px}
+  .field input{
+    width:100%;border:var(--line);background:var(--paper);padding:11px 12px;font-family:var(--mono);
+    font-size:14px;color:var(--ink);outline:none;
+  }
+  .field input:focus{background:#fff;box-shadow:3px 3px 0 var(--accent)}
+  .switch{display:flex;border:var(--line);margin-bottom:20px}
+  .switch button{
+    flex:1;padding:10px;border:none;background:transparent;cursor:pointer;
+    font-family:var(--mono);font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--ink-soft);
+  }
+  .switch button[aria-selected="true"]{background:var(--ink);color:var(--paper)}
+  .msg{font-family:var(--mono);font-size:12.5px;margin:0 0 14px;min-height:1px;word-break:break-word}
+  .msg.err{color:var(--accent)}
+  .msg.ok{color:#1f6b2f}
+  .hidden{display:none !important}
+
+  .keys{display:flex;flex-direction:column;gap:0;border:var(--line)}
+  .key-row{display:flex;align-items:center;gap:14px;padding:14px 16px;border-bottom:2px solid var(--ink);flex-wrap:wrap}
+  .key-row:last-child{border-bottom:none}
+  .key-row.revoked{background:var(--paper-2);opacity:.72}
+  .key-main{flex:1;min-width:180px}
+  .key-name{font-weight:700;font-size:15px}
+  .key-meta{font-family:var(--mono);font-size:11.5px;color:var(--ink-soft);letter-spacing:.02em;margin-top:3px;word-break:break-word}
+  .tag{
+    font-family:var(--mono);font-size:10px;letter-spacing:.12em;text-transform:uppercase;
+    border:2px solid var(--ink);padding:2px 6px;
+  }
+  .tag.on{background:var(--paper);}
+  .tag.off{background:var(--ink);color:var(--paper)}
+  .linkbtn{
+    background:none;border:none;padding:0;cursor:pointer;font-family:var(--mono);font-size:11.5px;
+    letter-spacing:.06em;text-transform:uppercase;color:var(--accent);text-decoration:underline;text-underline-offset:3px;
+  }
+  .linkbtn:hover{color:var(--ink)}
+  .empty{border:2px dashed var(--ink);padding:26px;text-align:center;font-size:14px;color:var(--ink-soft)}
+
+  .secret{
+    border:var(--line);background:#12100e;color:var(--paper);padding:18px;box-shadow:var(--shadow-sm);margin-bottom:20px;
+  }
+  .secret .secret-label{font-family:var(--mono);font-size:11px;letter-spacing:.16em;text-transform:uppercase;color:var(--accent);margin-bottom:10px}
+  .secret code{display:block;font-size:13.5px;word-break:break-all;line-height:1.6;color:#fff}
+  .secret .secret-actions{display:flex;gap:10px;margin-top:14px;flex-wrap:wrap}
+  .secret .btn{background:transparent;color:var(--paper);border-color:#f4efe4;box-shadow:4px 4px 0 #f4efe4}
+  .secret .btn:hover{box-shadow:5px 5px 0 var(--accent);color:var(--accent);border-color:var(--accent)}
+  .secret p{margin:12px 0 0;font-size:12.5px;color:#b9b1a4;font-family:var(--mono)}
+
+  .usage-line{display:flex;gap:18px;flex-wrap:wrap;font-family:var(--mono);font-size:12px;color:var(--ink-soft);margin-bottom:16px}
+  .usage-line b{color:var(--ink)}
+
+  footer{padding:34px 0 60px}
+  .foot-grid{display:flex;justify-content:space-between;gap:24px;flex-wrap:wrap;font-family:var(--mono);font-size:11.5px;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-soft)}
+  .foot-grid a{text-decoration:none;border-bottom:2px solid var(--ink)}
+  .foot-grid a:hover{border-bottom-color:var(--accent)}
+
+  @media (max-width:960px){
+    .hero-grid,.account-grid{grid-template-columns:1fr}
+    .cards{grid-template-columns:1fr}
+    .hero{padding:44px 0 36px}
+    section.block{padding:40px 0}
+  }
+  @media (prefers-reduced-motion:reduce){*{transition:none !important}}
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="wrap topbar-in">
+    <a class="brand" href="/"><span class="mark"></span>703070 · gateway</a>
+    <nav class="nav">
+      <a href="#quickstart">Quickstart</a>
+      <a href="#endpoints">Endpoints</a>
+      <a href="#limits">Лимиты</a>
+      <a href="#account">Кабинет</a>
+      <a href="https://ai.703070.xyz" target="_blank" rel="noreferrer">ai.703070.xyz</a>
+    </nav>
+    <span class="pill" id="status-pill"><span class="dot"></span><span id="status-text">проверка…</span></span>
+  </div>
+</header>
+
+<main>
+  <section class="hero">
+    <div class="wrap hero-grid">
+      <div>
+        <p class="eyebrow">Paper Swiss · OpenAI-compatible v1</p>
+        <h1>Один ключ<br>для <em>любого</em> проекта</h1>
+        <p class="lede">
+          Регистрируешься здесь, создаёшь ключ <code>sk-703070-…</code> и отправляешь запросы
+          на OpenAI-совместимый endpoint. Ключ провайдера и лимиты живут на сервере — в код проекта
+          попадает только твой собственный ключ.
+        </p>
+        <div class="baseurl">
+          <span class="label">Base URL</span>
+          <code id="base-url">https://api.703070.xyz/v1</code>
+          <button class="btn ghost" id="copy-base">Копировать</button>
+        </div>
+        <div class="hero-actions">
+          <a class="btn primary" href="#account">Получить ключ</a>
+          <a class="btn" href="#quickstart">Как подключить</a>
+        </div>
+        <div class="banner hidden" id="mode-banner">
+          <span class="bang">!</span>
+          <div>
+            <strong id="mode-banner-title"></strong>
+            <p id="mode-banner-text"></p>
+          </div>
+        </div>
+      </div>
+
+      <div class="terminal">
+        <div class="terminal-head"><span class="sq"></span> curl · chat/completions</div>
+<pre><span class="c-dim">$</span> curl https://api.703070.xyz/v1/chat/completions \
+  <span class="c-dim">-H</span> <span class="c-str">"Authorization: Bearer <span class="c-key">$703070_KEY</span>"</span> \
+  <span class="c-dim">-H</span> <span class="c-str">"Content-Type: application/json"</span> \
+  <span class="c-dim">-d</span> <span class="c-str">'{
+    "model": "gemini-3.1-flash-lite",
+    "messages": [
+      {"role": "user",
+       "content": "Привет!"}
+    ],
+    "stream": false
+  }'</span></pre>
+        <div class="terminal-foot">
+          <span>POST /v1/chat/completions</span>
+          <span id="models-hint">models: …</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="block" id="quickstart">
+    <div class="wrap">
+      <div class="sec-head">
+        <span class="sec-num">01</span>
+        <h2>Quickstart</h2>
+        <p>Замени <code>sk-703070-…</code> на свой ключ из кабинета и используй любой OpenAI SDK: достаточно поменять <code>baseURL</code>.</p>
+      </div>
+
+      <div class="tabs" role="tablist">
+        <button class="tab" role="tab" aria-selected="true" data-tab="curl">curl</button>
+        <button class="tab" role="tab" aria-selected="false" data-tab="js">JavaScript</button>
+        <button class="tab" role="tab" aria-selected="false" data-tab="py">Python</button>
+        <button class="tab" role="tab" aria-selected="false" data-tab="stream">stream</button>
+      </div>
+
+      <div class="code-panel" data-panel="curl">
+        <button class="copy-floating" data-copy-target="code-curl">copy</button>
+<pre id="code-curl">curl https://api.703070.xyz/v1/chat/completions \
+  -H "Authorization: Bearer sk-703070-ВАШ_КЛЮЧ" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "gemini-3.1-flash-lite",
+    "messages": [{"role": "user", "content": "Объясни SSE в двух строках"}]
+  }'</pre>
+      </div>
+
+      <div class="code-panel" data-panel="js" hidden>
+        <button class="copy-floating" data-copy-target="code-js">copy</button>
+<pre id="code-js">import OpenAI from "openai";
+
+const client = new OpenAI({
+  apiKey: process.env.GATEWAY_KEY,           // sk-703070-…
+  baseURL: "https://api.703070.xyz/v1",
+});
+
+const res = await client.chat.completions.create({
+  model: "gemini-3.1-flash-lite",
+  messages: [{ role: "user", content: "Привет!" }],
+});
+
+console.log(res.choices[0].message.content);</pre>
+      </div>
+
+      <div class="code-panel" data-panel="py" hidden>
+        <button class="copy-floating" data-copy-target="code-py">copy</button>
+<pre id="code-py">from openai import OpenAI
+
+client = OpenAI(
+    api_key="sk-703070-ВАШ_КЛЮЧ",
+    base_url="https://api.703070.xyz/v1",
+)
+
+resp = client.chat.completions.create(
+    model="gemini-3.1-flash-lite",
+    messages=[{"role": "user", "content": "Привет!"}],
+)
+
+print(resp.choices[0].message.content)</pre>
+      </div>
+
+      <div class="code-panel" data-panel="stream" hidden>
+        <button class="copy-floating" data-copy-target="code-stream">copy</button>
+<pre id="code-stream">const resp = await fetch("https://api.703070.xyz/v1/chat/completions", {
+  method: "POST",
+  headers: {
+    Authorization: "Bearer sk-703070-ВАШ_КЛЮЧ",
+    "Content-Type": "application/json",
+  },
+  body: JSON.stringify({
+    model: "gemini-3.1-flash-lite",
+    messages: [{ role: "user", content: "Считай до 20" }],
+    stream: true,
+  }),
+});
+
+const reader = resp.body.getReader();
+const decoder = new TextDecoder();
+
+while (true) {
+  const { value, done } = await reader.read();
+  if (done) break;
+  for (const line of decoder.decode(value, { stream: true }).split("\n")) {
+    if (!line.startsWith("data:")) continue;
+    const payload = line.slice(5).trim();
+    if (payload === "[DONE]") break;
+    const { choices } = JSON.parse(payload);
+    process.stdout.write(choices[0].delta?.content ?? "");
+  }
+}</pre>
+      </div>
+    </div>
+  </section>
+
+  <section class="block" id="endpoints">
+    <div class="wrap">
+      <div class="sec-head">
+        <span class="sec-num">02</span>
+        <h2>Endpoints</h2>
+        <p>Авторизация: <code>Authorization: Bearer sk-703070-…</code> (или <code>x-api-key</code>). CORS открыт — можно звать прямо из браузера.</p>
+      </div>
+      <table class="table">
+        <thead>
+          <tr><th>Метод</th><th>Путь</th><th>Что делает</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><span class="method post">POST</span></td><td class="mono">/v1/chat/completions</td><td>OpenAI Chat Completions, поддержка <code>stream: true</code> (SSE без буферизации)</td></tr>
+          <tr><td><span class="method get">GET</span></td><td class="mono">/v1/models</td><td>Список моделей (проксируется у провайдера)</td></tr>
+          <tr><td><span class="method post">POST</span></td><td class="mono">/v1/responses</td><td>Passthrough к upstream Responses API (если провайдер поддерживает)</td></tr>
+          <tr><td><span class="method post">POST</span></td><td class="mono">/v1/messages</td><td>Passthrough к upstream Messages API (Anthropic-формат)</td></tr>
+          <tr><td><span class="method get">GET</span></td><td class="mono">/api/keys</td><td>Список твоих ключей (без секретов) + лимиты и расход</td></tr>
+          <tr><td><span class="method post">POST</span></td><td class="mono">/api/keys</td><td>Создать ключ — секрет возвращается один раз</td></tr>
+          <tr><td><span class="method post">POST</span></td><td class="mono">/api/keys/:id/revoke</td><td>Отозвать ключ (мгновенно: 401 на следующий запрос)</td></tr>
+          <tr><td><span class="method get">GET</span></td><td class="mono">/api/health</td><td>Статус сервиса и режим шлюза</td></tr>
+        </tbody>
+      </table>
+      <p style="font-size:13.5px;color:var(--ink-soft);margin:16px 0 0">
+        Ошибки всегда в формате OpenAI: <code>{"error":{"message":"…","type":"…"}}</code> с осмысленным HTTP-кодом
+        (401 — нет/неверный/отозванный ключ, 429 — лимит, 503 — не настроен upstream, 502 — сбой провайдера).
+      </p>
+    </div>
+  </section>
+
+  <section class="block" id="limits">
+    <div class="wrap">
+      <div class="sec-head">
+        <span class="sec-num">03</span>
+        <h2>Лимиты</h2>
+        <p>Считаются по каждому ключу отдельно, хранятся в Cloudflare KV. Значения задаются переменными Worker-а.</p>
+      </div>
+      <div class="cards">
+        <div class="card">
+          <div class="card-label">Запросов в час</div>
+          <div class="card-value" id="limit-hour">—</div>
+          <p>Переменная <code>DEFAULT_RATE_LIMIT</code> (по умолчанию 60). При превышении — 429 и заголовок <code>Retry-After</code>.</p>
+        </div>
+        <div class="card">
+          <div class="card-label">Запросов в сутки</div>
+          <div class="card-value" id="limit-day">—</div>
+          <p>Переменная <code>DAILY_REQUEST_LIMIT</code> (по умолчанию 500). Сброс в 00:00 UTC.</p>
+        </div>
+        <div class="card">
+          <div class="card-label">Активных ключей</div>
+          <div class="card-value">10</div>
+          <p>Отозванные ключи освобождают место. Сам секрет хранится только как SHA-256 хеш.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="block" id="account">
+    <div class="wrap">
+      <div class="sec-head">
+        <span class="sec-num">04</span>
+        <h2>Кабинет</h2>
+        <p>Тот же аккаунт, что и на <a href="https://ai.703070.xyz" target="_blank" rel="noreferrer">ai.703070.xyz</a> — регистрация и вход общие.</p>
+      </div>
+
+      <div class="account-grid">
+        <!-- auth -->
+        <div class="panel" id="auth-panel">
+          <div class="panel-head"><span id="auth-title">Вход</span><span class="mono" id="auth-hint">session</span></div>
+          <div class="panel-body">
+            <div class="switch">
+              <button id="tab-login" aria-selected="true">Вход</button>
+              <button id="tab-register" aria-selected="false">Регистрация</button>
+            </div>
+            <p class="msg" id="auth-msg"></p>
+            <form id="auth-form" autocomplete="on">
+              <div class="field">
+                <label for="username">Логин</label>
+                <input id="username" name="username" type="text" placeholder="например neo_703070" autocomplete="username" required>
+              </div>
+              <div class="field">
+                <label for="password">Пароль</label>
+                <input id="password" name="password" type="password" placeholder="минимум 6 символов" autocomplete="current-password" required>
+              </div>
+              <button class="btn primary" type="submit" id="auth-submit" style="width:100%;justify-content:center">Войти</button>
+            </form>
+            <p style="font-size:12.5px;color:var(--ink-soft);margin:16px 0 0;font-family:var(--mono)">
+              Логин: 3–24 символа, латиница/цифры/_. Пароль: от 6 символов, хранится как PBKDF2-SHA256.
+            </p>
+          </div>
+        </div>
+
+        <!-- dashboard -->
+        <div class="panel" id="keys-panel">
+          <div class="panel-head">
+            <span>Ключи · <span id="whoami">гость</span></span>
+            <button class="linkbtn hidden" id="logout">выйти</button>
+          </div>
+          <div class="panel-body">
+            <div id="keys-guest">
+              <div class="empty">Войди или зарегистрируйся, чтобы создавать API-ключи.</div>
+            </div>
+
+            <div id="keys-auth" class="hidden">
+              <div class="usage-line">
+                <span>режим: <b id="mode-text">—</b></span>
+                <span>час: <b id="usage-hour">0</b>/<span id="usage-hour-limit">—</span></span>
+                <span>сутки: <b id="usage-day">0</b>/<span id="usage-day-limit">—</span></span>
+              </div>
+
+              <form id="create-form" style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:20px">
+                <input id="key-name" type="text" placeholder="Название ключа (например «telegram-bot»)"
+                  style="flex:1;min-width:200px;border:2px solid var(--ink);background:var(--paper);padding:11px 12px;font-family:var(--mono);font-size:14px;outline:none">
+                <button class="btn primary" type="submit" id="create-btn">Создать ключ</button>
+              </form>
+
+              <p class="msg" id="keys-msg"></p>
+
+              <div class="secret hidden" id="secret-box">
+                <div class="secret-label">Новый ключ · показывается один раз</div>
+                <code id="secret-value"></code>
+                <div class="secret-actions">
+                  <button class="btn" id="copy-secret">Копировать ключ</button>
+                  <button class="btn" id="hide-secret">Скрыть</button>
+                </div>
+                <p id="secret-note">Сохрани его сейчас — позже в списке будет только префикс.</p>
+              </div>
+
+              <div class="keys" id="keys-list"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="block" id="errors">
+    <div class="wrap">
+      <div class="sec-head">
+        <span class="sec-num">05</span>
+        <h2>Коды и ошибки</h2>
+        <p>Один и тот же JSON-формат на всех путях — SDK OpenAI разбирает его без правок.</p>
+      </div>
+      <table class="table">
+        <thead><tr><th>HTTP</th><th>code</th><th>Когда</th></tr></thead>
+        <tbody>
+          <tr><td class="mono">401</td><td class="mono">missing_api_key</td><td>Нет заголовка <code>Authorization</code> / <code>x-api-key</code></td></tr>
+          <tr><td class="mono">401</td><td class="mono">invalid_api_key</td><td>Ключ неизвестен или скопирован с ошибкой</td></tr>
+          <tr><td class="mono">401</td><td class="mono">api_key_revoked</td><td>Ключ отозван в кабинете</td></tr>
+          <tr><td class="mono">429</td><td class="mono">rate_limit_exceeded</td><td>Превышен часовой или суточный лимит</td></tr>
+          <tr><td class="mono">502</td><td class="mono">upstream_error</td><td>Провайдер недоступен или вернул ошибку</td></tr>
+          <tr><td class="mono">503</td><td class="mono">upstream_not_configured</td><td>Не заданы <code>UPSTREAM_BASE_URL</code> / <code>UPSTREAM_API_KEY</code></td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap foot-grid">
+    <span>703070 · api gateway v1</span>
+    <span><a href="/api/health">/api/health</a> · <a href="/api/config">/api/config</a> · <a href="https://ai.703070.xyz" target="_blank" rel="noreferrer">ai.703070.xyz</a></span>
+  </div>
+</footer>
+
+<script>
+(function () {
+  "use strict";
+
+  var TOKEN_KEY = "gw_token";
+  var NAME_KEY = "gw_user";
+  var mode = "login";
+  var state = { user: null, keys: [], limits: { hourly: 60, daily: 500 } };
+
+  var $ = function (id) { return document.getElementById(id); };
+  var baseUrl = (location.protocol === "http:" || location.protocol === "https:") && /703070\.xyz$/.test(location.hostname)
+    ? location.origin + "/v1"
+    : "https://api.703070.xyz/v1";
+
+  function api(path, options) {
+    options = options || {};
+    var headers = { "Content-Type": "application/json" };
+    var token = localStorage.getItem(TOKEN_KEY);
+    if (token) headers.Authorization = "Bearer " + token;
+    return fetch(path, {
+      method: options.method || "GET",
+      headers: headers,
+      body: options.body ? JSON.stringify(options.body) : undefined,
+    }).then(function (resp) {
+      return resp.json().catch(function () { return {}; }).then(function (data) {
+        return { ok: resp.ok, status: resp.status, data: data };
+      });
+    });
+  }
+
+  function setMsg(el, text, kind) {
+    el.textContent = text || "";
+    el.className = "msg" + (kind ? " " + kind : "");
+  }
+
+  function fmtDate(ts) {
+    if (!ts) return "—";
+    try {
+      return new Date(ts).toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", year: "2-digit", hour: "2-digit", minute: "2-digit" });
+    } catch (e) { return "—"; }
+  }
+
+  function copyText(text, btn) {
+    var done = function () {
+      if (!btn) return;
+      var old = btn.textContent;
+      btn.textContent = "скопировано";
+      setTimeout(function () { btn.textContent = old; }, 1400);
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done).catch(function () { fallback(); });
+    } else { fallback(); }
+    function fallback() {
+      var area = document.createElement("textarea");
+      area.value = text;
+      document.body.appendChild(area);
+      area.select();
+      try { document.execCommand("copy"); done(); } catch (e) {}
+      document.body.removeChild(area);
+    }
+  }
+
+  // ---- static bits ----
+  $("base-url").textContent = baseUrl;
+  $("copy-base").addEventListener("click", function () { copyText(baseUrl, this); });
+  Array.prototype.forEach.call(document.querySelectorAll(".copy-floating"), function (btn) {
+    btn.addEventListener("click", function () {
+      var target = document.getElementById(btn.getAttribute("data-copy-target"));
+      copyText(target ? target.textContent : "", btn);
+    });
+  });
+  Array.prototype.forEach.call(document.querySelectorAll(".tab"), function (tab) {
+    tab.addEventListener("click", function () {
+      Array.prototype.forEach.call(document.querySelectorAll(".tab"), function (other) {
+        other.setAttribute("aria-selected", String(other === tab));
+      });
+      Array.prototype.forEach.call(document.querySelectorAll(".code-panel"), function (panel) {
+        panel.hidden = panel.getAttribute("data-panel") !== tab.getAttribute("data-tab");
+      });
+    });
+  });
+
+  // ---- config ----
+  api("/api/config").then(function (res) {
+    if (!res.ok || !res.data) return;
+    var cfg = res.data;
+    var pill = $("status-pill");
+    var pillText = $("status-text");
+    if (cfg.mode === "upstream-proxy") {
+      pill.className = "pill ok";
+      pillText.textContent = "upstream · " + (cfg.upstream && cfg.upstream.host ? cfg.upstream.host : "proxy");
+    } else if (cfg.mode === "gemini-fallback") {
+      pill.className = "pill warn";
+      pillText.textContent = "gemini fallback";
+      var banner = $("mode-banner");
+      banner.classList.remove("hidden");
+      $("mode-banner-title").textContent = "Базовый режим: встроенный Gemini-адаптер";
+      $("mode-banner-text").textContent =
+        "Секреты UPSTREAM_BASE_URL и UPSTREAM_API_KEY ещё не заданы, поэтому /v1/chat/completions обслуживается серверным GEMINI_API_KEY. " +
+        "Как только администратор добавит upstream-секреты, шлюз начнёт проксировать запросы в OpenAI-совместимый API провайдера — код клиентов менять не нужно.";
+    } else {
+      pill.className = "pill warn";
+      pillText.textContent = "не настроен";
+      var banner2 = $("mode-banner");
+      banner2.classList.remove("hidden");
+      $("mode-banner-title").textContent = "Шлюз не настроен";
+      $("mode-banner-text").textContent =
+        "Не задан ни UPSTREAM_API_KEY/UPSTREAM_BASE_URL, ни GEMINI_API_KEY. Запросы к /v1 будут отвечать 503 с понятной ошибкой.";
+    }
+    if (cfg.limits) {
+      state.limits = cfg.limits;
+      $("limit-hour").textContent = cfg.limits.hourly;
+      $("limit-day").textContent = cfg.limits.daily;
+      $("usage-hour-limit").textContent = cfg.limits.hourly;
+      $("usage-day-limit").textContent = cfg.limits.daily;
+    }
+    if (cfg.models && cfg.models.length) {
+      $("models-hint").textContent = "models: " + cfg.models.slice(0, 3).join(", ");
+    }
+  });
+
+  // ---- auth ----
+  function setMode(next) {
+    mode = next;
+    $("tab-login").setAttribute("aria-selected", String(next === "login"));
+    $("tab-register").setAttribute("aria-selected", String(next === "register"));
+    $("auth-title").textContent = next === "login" ? "Вход" : "Регистрация";
+    $("auth-submit").textContent = next === "login" ? "Войти" : "Создать аккаунт";
+    $("auth-hint").textContent = next === "login" ? "session" : "new user";
+    $("password").setAttribute("autocomplete", next === "login" ? "current-password" : "new-password");
+    setMsg($("auth-msg"), "");
+  }
+  $("tab-login").addEventListener("click", function () { setMode("login"); });
+  $("tab-register").addEventListener("click", function () { setMode("register"); });
+
+  $("auth-form").addEventListener("submit", function (event) {
+    event.preventDefault();
+    var username = $("username").value.trim();
+    var password = $("password").value;
+    if (!username || !password) {
+      setMsg($("auth-msg"), "Введи логин и пароль.", "err");
+      return;
+    }
+    var submit = $("auth-submit");
+    submit.disabled = true;
+    setMsg($("auth-msg"), "Отправляю…");
+    api("/api/" + (mode === "login" ? "login" : "register"), {
+      method: "POST",
+      body: { username: username, password: password },
+    }).then(function (res) {
+      submit.disabled = false;
+      if (!res.ok || !res.data.token) {
+        var message = (res.data && res.data.error) || "Не получилось. Попробуй ещё раз.";
+        setMsg($("auth-msg"), message, "err");
+        return;
+      }
+      localStorage.setItem(TOKEN_KEY, res.data.token);
+      localStorage.setItem(NAME_KEY, (res.data.user && res.data.user.username) || username);
+      $("password").value = "";
+      setMsg($("auth-msg"), "Готово. Загружаю кабинет…", "ok");
+      bootUser();
+    }).catch(function () {
+      submit.disabled = false;
+      setMsg($("auth-msg"), "Сетевая ошибка. Проверь соединение.", "err");
+    });
+  });
+
+  $("logout").addEventListener("click", function () {
+    var token = localStorage.getItem(TOKEN_KEY);
+    var finish = function () {
+      localStorage.removeItem(TOKEN_KEY);
+      localStorage.removeItem(NAME_KEY);
+      state.user = null;
+      state.keys = [];
+      renderGuest();
+    };
+    if (!token) { finish(); return; }
+    api("/api/logout", { method: "POST" }).then(finish).catch(finish);
+  });
+
+  function renderGuest() {
+    $("keys-guest").classList.remove("hidden");
+    $("keys-auth").classList.add("hidden");
+    $("logout").classList.add("hidden");
+    $("whoami").textContent = "гость";
+    $("secret-box").classList.add("hidden");
+    setMsg($("keys-msg"), "");
+    if ($("auth-panel")) $("auth-panel").classList.remove("hidden");
+  }
+
+  function renderUser() {
+    $("keys-guest").classList.add("hidden");
+    $("keys-auth").classList.remove("hidden");
+    $("logout").classList.remove("hidden");
+    $("whoami").textContent = state.user ? state.user.username : "—";
+    $("auth-panel").classList.add("hidden");
+  }
+
+  function renderKeys() {
+    var list = $("keys-list");
+    list.innerHTML = "";
+    var active = state.keys.filter(function (key) { return !key.revoked; });
+    $("usage-hour").textContent = active.reduce(function (sum, key) { return sum + ((key.usage && key.usage.hour) || 0); }, 0);
+    $("usage-day").textContent = active.reduce(function (sum, key) { return sum + ((key.usage && key.usage.day) || 0); }, 0);
+
+    if (!state.keys.length) {
+      var empty = document.createElement("div");
+      empty.className = "empty";
+      empty.textContent = "Ключей пока нет. Создай первый — он появится здесь.";
+      list.appendChild(empty);
+      return;
+    }
+
+    state.keys.slice().sort(function (a, b) { return b.createdAt - a.createdAt; }).forEach(function (key) {
+      var row = document.createElement("div");
+      row.className = "key-row" + (key.revoked ? " revoked" : "");
+
+      var main = document.createElement("div");
+      main.className = "key-main";
+      var name = document.createElement("div");
+      name.className = "key-name";
+      name.textContent = key.name;
+      var meta = document.createElement("div");
+      meta.className = "key-meta";
+      meta.textContent = key.prefix + " · создан " + fmtDate(key.createdAt) + " · использован " + fmtDate(key.lastUsedAt);
+      main.appendChild(name);
+      main.appendChild(meta);
+
+      var tag = document.createElement("span");
+      tag.className = "tag " + (key.revoked ? "off" : "on");
+      tag.textContent = key.revoked ? "отозван" : "активен";
+
+      row.appendChild(main);
+      row.appendChild(tag);
+
+      if (!key.revoked) {
+        var revoke = document.createElement("button");
+        revoke.className = "linkbtn";
+        revoke.textContent = "отозвать";
+        revoke.addEventListener("click", function () {
+          if (!confirm("Отозвать ключ «" + key.name + "»? Запросы с ним сразу начнут получать 401.")) return;
+          revoke.disabled = true;
+          api("/api/keys/" + encodeURIComponent(key.id) + "/revoke", { method: "POST" }).then(function (res) {
+            if (!res.ok) {
+              setMsg($("keys-msg"), (res.data && res.data.error) || "Не удалось отозвать ключ.", "err");
+              revoke.disabled = false;
+              return;
+            }
+            setMsg($("keys-msg"), "Ключ отозван.", "ok");
+            loadKeys();
+          }).catch(function () {
+            setMsg($("keys-msg"), "Сетевая ошибка при отзыве.", "err");
+            revoke.disabled = false;
+          });
+        });
+        row.appendChild(revoke);
+      }
+
+      list.appendChild(row);
+    });
+  }
+
+  function loadKeys() {
+    return api("/api/keys").then(function (res) {
+      if (res.status === 401) { renderGuest(); return; }
+      if (!res.ok) {
+        setMsg($("keys-msg"), (res.data && res.data.error) || "Не удалось загрузить ключи.", "err");
+        return;
+      }
+      state.keys = (res.data && res.data.keys) || [];
+      if (res.data && res.data.limits) {
+        state.limits = res.data.limits;
+        $("usage-hour-limit").textContent = res.data.limits.hourly;
+        $("usage-day-limit").textContent = res.data.limits.daily;
+      }
+      if (res.data && res.data.mode) {
+        $("mode-text").textContent = res.data.mode;
+      }
+      renderKeys();
+    });
+  }
+
+  function bootUser() {
+    api("/api/me").then(function (res) {
+      if (!res.ok || !res.data || !res.data.user) {
+        localStorage.removeItem(TOKEN_KEY);
+        localStorage.removeItem(NAME_KEY);
+        renderGuest();
+        return;
+      }
+      state.user = res.data.user;
+      renderUser();
+      loadKeys();
+    }).catch(function () { renderGuest(); });
+  }
+
+  $("create-form").addEventListener("submit", function (event) {
+    event.preventDefault();
+    var btn = $("create-btn");
+    btn.disabled = true;
+    setMsg($("keys-msg"), "Создаю ключ…");
+    api("/api/keys", { method: "POST", body: { name: $("key-name").value.trim() } }).then(function (res) {
+      btn.disabled = false;
+      if (!res.ok || !res.data.key) {
+        setMsg($("keys-msg"), (res.data && res.data.error) || "Не удалось создать ключ.", "err");
+        return;
+      }
+      setMsg($("keys-msg"), "Ключ создан. Скопируй его сейчас.", "ok");
+      $("key-name").value = "";
+      $("secret-value").textContent = res.data.key;
+      $("secret-note").textContent = (res.data.notice || "Показывается один раз.") + " Base URL: " + baseUrl;
+      $("secret-box").classList.remove("hidden");
+      $("secret-box").scrollIntoView({ block: "nearest", behavior: "smooth" });
+      loadKeys();
+    }).catch(function () {
+      btn.disabled = false;
+      setMsg($("keys-msg"), "Сетевая ошибка при создании ключа.", "err");
+    });
+  });
+
+  $("copy-secret").addEventListener("click", function () {
+    copyText($("secret-value").textContent, this);
+  });
+  $("hide-secret").addEventListener("click", function () {
+    $("secret-box").classList.add("hidden");
+    $("secret-value").textContent = "";
+  });
+
+  if (localStorage.getItem(TOKEN_KEY)) bootUser();
+  else renderGuest();
+})();
+</script>
+</body>
+</html>

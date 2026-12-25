@@ -1,0 +1,9 @@
+# build output / generated worker modules
+dist/
+server/landing.js
+
+# local dev snapshot of KV
+.kv-dev.json
+
+node_modules/
+.DS_Store

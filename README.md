@@ -13,7 +13,11 @@ app.js          — вся логика: настройки, аккаунт, ч�
 favicon.svg     — иконка
 .nojekyll       — отключает Jekyll на GitHub Pages
 CNAME           — кастомный домен ai.703070.xyz -> ai.703070.xyz
-server/worker.js — бэкенд Cloudflare Worker (регистрация, вход, синхронизация чатов/настроек)
+server/worker.js — бэкенд Cloudflare Worker: аккаунты, чат Gemini + OpenAI-совместимый шлюз (/v1)
+server/landing.html — лендинг и кабинет API-шлюза (стиль Paper Swiss), отдаётся с api.703070.xyz/
+server/build.mjs — сборка одного модуля dist/worker.js (лендинг инлайнится)
+server/dev-server.mjs — локальный запуск Worker на Node с in-memory KV (тесты без Cloudflare)
+server/mock-upstream.mjs — мок OpenAI-совместимого upstream для тестов прокси
 .github/workflows/deploy.yml — деплой статики в ветку gh-pages
 ```
 
@@ -68,9 +72,126 @@ server/worker.js — бэкенд Cloudflare Worker (регистрация, в�
 
 - Worker: `https://voice-chat-api` (аккаунт Cloudflare), маршрут `api.703070.xyz/*`
 - KV namespace binding `KV` (`voice-chat-kv`): пользователи, сессии, состояние чатов/настроек
-- Эндпоинты: `POST /api/chat` (Gemini со стримингом SSE), `POST /api/register`, `POST /api/login`, `POST /api/logout`, `GET /api/me`, `GET/PUT /api/state`, `GET /api/health`
+- Эндпоинты: `POST /api/chat` (Gemini со стримингом SSE), `POST /api/register`, `POST /api/login`, `POST /api/logout`, `GET /api/me`, `GET/PUT /api/state`, `GET /api/health`, а также шлюз `/api/keys`, `/api/config`, `/v1/*` (см. ниже)
 - Секреты/переменные Worker: `GEMINI_API_KEY` (secret_text, ключ Gemini) и `GEMINI_MODEL` (plain_text, `gemini-3.1-flash-lite`); в `/api/chat` есть лимит 60 запросов/час на IP
 - Исходник Worker — `server/worker.js`. Для передеплоя нужен Cloudflare API-токен с правами Workers Scripts Edit и Workers KV Storage Edit.
+
+## API-шлюз: OpenAI-совместимый endpoint `https://api.703070.xyz/v1`
+
+Тот же Worker `voice-chat-api` (тот же маршрут `api.703070.xyz/*`), но к нему добавлены публичные шлюзовые маршруты. Существующие `/api/chat`, `/api/register`, `/api/login`, `/api/logout`, `/api/me`, `/api/state`, `/api/health` и сайт `ai.703070.xyz` работают как раньше.
+
+**Лендинг и кабинет:** `https://api.703070.xyz/` — документация, регистрация/вход, создание и отзыв ключей, лимиты.
+
+### Как выдать ключ пользователю
+
+1. Открыть `https://api.703070.xyz/`, зарегистрироваться (или войти тем же аккаунтом, что на `ai.703070.xyz`).
+2. В кабинете ввести название ключа → «Создать ключ».
+3. Ключ `sk-703070-…` показывается **один раз** — его нужно сохранить. В списке потом виден только префикс (`sk-703070-AbCd…WXYZ`).
+4. Отзыв — кнопка «отозвать» в кабинете; после отзыва запросы с ключом сразу получают `401 api_key_revoked`.
+
+### Пользовательские эндпоинты (сессия)
+
+| Метод | Путь | Назначение |
+| --- | --- | --- |
+| `POST` | `/api/register`, `/api/login`, `/api/logout` | аккаунт (PBKDF2, сессия в KV, `Authorization: Bearer <token>`) |
+| `GET` | `/api/me` | текущий пользователь |
+| `GET` | `/api/keys` | список ключей: `id`, `name`, `prefix`, `createdAt`, `lastUsedAt`, `revoked`, `usage` + `limits` |
+| `POST` | `/api/keys` | создать ключ `{"name":"..."}` → секрет возвращается один раз в `key` |
+| `POST` | `/api/keys/:id/revoke` (или `DELETE /api/keys/:id`) | отозвать ключ, идемпотентно |
+| `GET` | `/api/config` | публичный статус шлюза: режим, лимиты, список моделей |
+| `GET` | `/api/health` | здоровье сервиса + блок `gateway` (режим, лимиты) |
+
+### Шлюзовые эндпоинты (ключ `sk-703070-…`)
+
+Авторизация: `Authorization: Bearer sk-703070-…` или `x-api-key: sk-703070-…`. CORS открыт (`*`), preflight `OPTIONS` поддержан.
+
+| Метод | Путь | Назначение |
+| --- | --- | --- |
+| `POST` | `/v1/chat/completions` | OpenAI Chat Completions, `stream: true` → SSE passthrough без буферизации |
+| `GET` | `/v1/models` | список моделей (проксируется у провайдера, кэш 1 ч в KV для Gemini-режима) |
+| `POST` | `/v1/responses` | passthrough к upstream Responses API (только в режиме upstream-proxy) |
+| `POST` | `/v1/messages` | passthrough к upstream Messages API (Anthropic-формат, только upstream-proxy) |
+
+Пример:
+
+```bash
+curl https://api.703070.xyz/v1/chat/completions \
+  -H "Authorization: Bearer sk-703070-ВАШ_КЛЮЧ" \
+  -H "Content-Type: application/json" \
+  -d '{"model":"gemini-3.1-flash-lite","messages":[{"role":"user","content":"Привет!"}]}'
+```
+
+Совместимо с OpenAI SDK: достаточно поменять `baseURL` на `https://api.703070.xyz/v1`.
+
+### Секреты и переменные Worker
+
+| Имя | Тип | Назначение |
+| --- | --- | --- |
+| `KV` | kv_namespace | `2f664022f01e45c2897c4774d08cbe30` (`voice-chat-kv`) — пользователи, сессии, ключи, лимиты |
+| `GEMINI_API_KEY` | secret_text | серверный ключ Gemini: `/api/chat` на сайте **и** встроенный адаптер шлюза |
+| `GEMINI_MODEL` | plain_text | `gemini-3.1-flash-lite` — модель по умолчанию для `/api/chat` и адаптера |
+| `UPSTREAM_BASE_URL` | secret_text | **нужно добавить**, если хочешь проксировать в свой OpenAI-совместимый провайдер, например `https://api.openai.com/v1` |
+| `UPSTREAM_API_KEY` | secret_text | **нужно добавить**, ключ провайдера (в коде и в git его нет, клиентам он не отдаётся) |
+| `DEFAULT_RATE_LIMIT` | plain_text | запросов в час на ключ (по умолчанию `60`) |
+| `DAILY_REQUEST_LIMIT` | plain_text | запросов в сутки на ключ (по умолчанию `500`) |
+
+Как задать секреты (значения не попадают в репозиторий и в логи):
+
+```bash
+curl -X PUT "https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT_ID/workers/scripts/voice-chat-api/secrets" \
+  -H "Authorization: Bearer $CF_API_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"name":"UPSTREAM_BASE_URL","text":"https://api.openai.com/v1","type":"secret_text"}'
+curl -X PUT "https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT_ID/workers/scripts/voice-chat-api/secrets" \
+  -H "Authorization: Bearer $CF_API_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"name":"UPSTREAM_API_KEY","text":"sk-...","type":"secret_text"}'
+```
+
+### Два режима работы шлюза
+
+- **`upstream-proxy`** — заданы `UPSTREAM_BASE_URL` + `UPSTREAM_API_KEY`: `/v1/*` проксируется в провайдера, пользовательский ключ заменяется серверным, ответ (включая SSE) идёт stream-ом, ключ провайдера вырезается из текстов ошибок. Клиентам менять код не нужно — переключение происходит на сервере.
+- **`gemini-fallback`** — upstream-секреты не заданы, но есть `GEMINI_API_KEY`: `/v1/chat/completions` обслуживается встроенным адаптером (OpenAI-формат ⇄ Gemini `generateContent`/`streamGenerateContent`, поддержка system-сообщений, текста, изображений data-URL, `temperature`, `top_p`, `max_tokens`, `stop`, `stream`). `/v1/models` отдаёт реальный список моделей Google (кэш 1 ч). `/v1/responses` и `/v1/messages` отвечают `501` с объяснением.
+- **`unconfigured`** — нет ни того, ни другого: `/v1/*` отвечает `503 upstream_not_configured` с понятным текстом.
+
+Текущий режим виден в `GET /api/config`, `GET /api/health` и на лендинге (плашка в шапке и предупреждение в hero).
+
+### Лимиты и ошибки
+
+- Счётчики в KV: `usage:key:<id>:h:<hourStamp>` (TTL 1 ч) и `usage:key:<id>:d:<YYYY-MM-DD>` (TTL ~25 ч). При превышении — `429` с `Retry-After` и `x-ratelimit-*` заголовками.
+- `lastUsedAt` ключа обновляется best-effort (не чаще раза в 5 минут) через `ctx.waitUntil`, чтобы не тормозить прокси.
+- Ошибки всегда в формате OpenAI: `{"error":{"message":"…","type":"…","code":"…"}}`. Коды: `missing_api_key`, `invalid_api_key`, `api_key_revoked` (401), `rate_limit_exceeded` (429), `upstream_error` (502/5xx upstream), `upstream_not_configured`, `models_unavailable` (503), `unknown_endpoint` (404).
+
+### Хранение ключей в KV
+
+- `apikey:<sha256(ключ)>` → `{username, id, name, createdAt, revoked, lastUsedAt}` — сам ключ нигде не хранится, только SHA-256 хеш (32+ байта случайной энтропии в секрете).
+- `keys:<username>` → `{keys:[{id, name, prefix, createdAt, lastUsedAt, revoked, hash}]}` — индекс для кабинета. Наружу `hash` не отдаётся.
+- Пользователи/сессии — те же `user:*` / `session:*`, что у voice-chat (один аккаунт на сайте и в шлюзе).
+
+### Сборка и деплой Worker
+
+```bash
+node server/build.mjs        # src (worker.js + landing.html) -> dist/worker.js, один ES-модуль
+# загрузка скрипта (multipart, main_module=worker.js) + биндинги KV / GEMINI_MODEL / лимиты
+curl -X PUT "https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT_ID/workers/scripts/voice-chat-api" \
+  -H "Authorization: Bearer $CF_API_TOKEN" \
+  -F "metadata=@server/metadata.json;type=application/json" \
+  -F "worker.js=@dist/worker.js;type=application/javascript+module"
+# затем — секреты через /secrets (см. выше). Секреты при перезаливке скрипта сохраняются.
+```
+
+Маршрут `api.703070.xyz/* → voice-chat-api` не меняется; `ai.703070.xyz` (GitHub Pages) продолжает работать.
+
+### Локальные тесты без Cloudflare
+
+```bash
+node server/build.mjs
+node server/dev-server.mjs            # http://localhost:8787, KV в .kv-dev.json
+node server/mock-upstream.mjs         # мок прокси-провайдера на :8899
+UPSTREAM_BASE_URL=http://127.0.0.1:8899/v1 UPSTREAM_API_KEY=dummy-upstream-key-for-tests \
+  PORT=8788 node server/dev-server.mjs   # проверка режима upstream-proxy
+```
+
 
 ## Важно про CORS и HTTPS
 
