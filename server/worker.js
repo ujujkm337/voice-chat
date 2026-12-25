@@ -212,6 +212,154 @@ async function handleMe(request, env) {
 }
 
 
+function decodeEntities(value) {
+  return String(value || '')
+    .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)))
+    .replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCharCode(parseInt(n, 16)))
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&quot;/gi, '"')
+    .replace(/&apos;/gi, "'")
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+}
+
+function stripHtml(value) {
+  return decodeEntities(
+    String(value || '')
+      .replace(/<[^>]*>/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+  );
+}
+
+function extractRssTag(block, tag) {
+  const m = block.match(new RegExp(`<${tag}[^>]*>([\\s\\S]*?)<\\/${tag}>`, 'i'));
+  if (!m) return '';
+  return decodeEntities(m[1].replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1').trim());
+}
+
+function cleanSearchQuery(text) {
+  const cleaned = String(text || '')
+    .replace(/^(кто|что|где|когда|как|сколько|какой|какая|какие|какое|расскажи|скажи|ответь|найди|поищи|объясни)\s+/i, '')
+    .replace(/\b(ответь|кратко|пожалуйста|прямо сейчас|одним словом)\b/gi, '')
+    .replace(/[?!]+/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return (cleaned || String(text || '').trim()).slice(0, 180);
+}
+
+function extractBingNewsRealUrl(link) {
+  try {
+    const url = new URL(link);
+    const real = url.searchParams.get('url');
+    if (real) return decodeURIComponent(real);
+  } catch {
+    // ignore
+  }
+  return link;
+}
+
+async function fetchBingNewsRss(query) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12000);
+  try {
+    const url = `https://www.bing.com/news/search?q=${encodeURIComponent(query)}&format=RSS&setmkt=ru-RU`;
+    const resp = await fetch(url, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (compatible; 703070-voice-chat/1.0; +https://ai.703070.xyz)',
+        Accept: 'application/rss+xml, application/xml, text/xml',
+        'Accept-Language': 'ru-RU,ru;q=0.9,en;q=0.7',
+      },
+      signal: controller.signal,
+    });
+    if (!resp.ok) return [];
+    const xml = await resp.text();
+    const items = [];
+    const itemRe = /<item>([\s\S]*?)<\/item>/gi;
+    let m;
+    while ((m = itemRe.exec(xml)) && items.length < 5) {
+      const block = m[1];
+      const title = stripHtml(extractRssTag(block, 'title'));
+      const rawLink = extractRssTag(block, 'link');
+      const link = extractBingNewsRealUrl(rawLink);
+      const description = stripHtml(extractRssTag(block, 'description'));
+      const pubDate = extractRssTag(block, 'pubDate');
+      if (!title || !/^https?:\/\//i.test(link)) continue;
+      let snippet = description || title;
+      if (pubDate) snippet = `${snippet} · ${pubDate}`;
+      items.push({ title, url: link, snippet: snippet.slice(0, 420) });
+    }
+    return items;
+  } catch {
+    return [];
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function fetchWikipedia(query) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12000);
+  const lang = /[\u0400-\u04FF]/.test(query) ? 'ru' : 'en';
+  try {
+    const url =
+      `https://${lang}.wikipedia.org/w/api.php?action=query&generator=search` +
+      `&gsrsearch=${encodeURIComponent(query)}&gsrlimit=3&prop=extracts|info&inprop=url` +
+      `&exintro=1&explaintext=1&exlimit=3&format=json&utf8=1`;
+    const resp = await fetch(url, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (compatible; 703070-voice-chat/1.0; +https://ai.703070.xyz)',
+        Accept: 'application/json',
+      },
+      signal: controller.signal,
+    });
+    if (!resp.ok) return [];
+    const data = await resp.json();
+    const pages = data && data.query && data.query.pages ? Object.values(data.query.pages) : [];
+    pages.sort((a, b) => (a.index || 0) - (b.index || 0));
+    const items = [];
+    for (const page of pages) {
+      if (!page || !page.title) continue;
+      const title = page.title;
+      const fullurl =
+        page.fullurl ||
+        `https://${lang}.wikipedia.org/wiki/${encodeURIComponent(title.replace(/ /g, '_'))}`;
+      let snippet = String(page.extract || '').replace(/\s+/g, ' ').trim();
+      if (!snippet) snippet = `Статья в Википедии: ${title}`;
+      items.push({ title, url: fullurl, snippet: snippet.slice(0, 520) });
+      if (items.length >= 3) break;
+    }
+    return items;
+  } catch {
+    return [];
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function searchWeb(query) {
+  const [newsResult, wikiResult] = await Promise.allSettled([
+    fetchBingNewsRss(query),
+    fetchWikipedia(query),
+  ]);
+  const news = newsResult.status === 'fulfilled' ? newsResult.value : [];
+  const wiki = wikiResult.status === 'fulfilled' ? wikiResult.value : [];
+  const merged = [];
+  const seen = new Set();
+  const push = (item) => {
+    if (!item || !item.url || seen.has(item.url)) return;
+    seen.add(item.url);
+    merged.push(item);
+  };
+  const maxLen = Math.max(news.length, wiki.length);
+  for (let i = 0; i < maxLen && merged.length < 5; i += 1) {
+    if (news[i]) push(news[i]);
+    if (wiki[i]) push(wiki[i]);
+  }
+  return merged.slice(0, 5);
+}
+
 async function handleChat(request, env) {
   const body = await readJson(request);
   if (!body) return error('Некорректный JSON в запросе.', 400, request);
@@ -234,7 +382,7 @@ async function handleChat(request, env) {
     const content = m.content.slice(0, 8000);
     totalChars += content.length;
     if (totalChars > 40000) return error('Слишком длинная история сообщений (максимум ~40 000 символов).', 400, request);
-    messages.push({ role: m.role, content });
+    messages.push({ role: m.role, content, attachments: Array.isArray(m.attachments) ? m.attachments.slice(0, 5) : [] });
   }
   if (!messages.some((m) => m.role === 'user')) {
     return error('Нужно хотя бы одно сообщение пользователя.', 400, request);
@@ -263,18 +411,101 @@ async function handleChat(request, env) {
     // rate limiting is best-effort
   }
 
+  const thinking = Boolean(body.thinking);
+  const webSearch = Boolean(body.webSearch);
+
+  let lastUserText = '';
+  for (const m of messages) {
+    if (m.role === 'user' && m.content.trim()) lastUserText = m.content.trim();
+  }
+
+  let sources = [];
+  const searchQuery = cleanSearchQuery(lastUserText);
+  if (webSearch && lastUserText) {
+    try {
+      sources = await searchWeb(searchQuery);
+    } catch {
+      sources = [];
+    }
+  }
+
+  const systemMessages = [];
+  const contents = [];
+  let totalAttachmentData = 0;
+
+  for (const m of messages) {
+    if (m.role === 'system') {
+      if (m.content.trim()) systemMessages.push(m.content.trim());
+      continue;
+    }
+    const parts = [];
+    if (m.content.trim()) parts.push({ text: m.content });
+
+    if (m.role === 'user' && Array.isArray(m.attachments)) {
+      for (const att of m.attachments) {
+        if (!att || typeof att !== 'object') continue;
+        if (att.kind === 'text' && typeof att.text === 'string' && att.text.trim()) {
+          const text = att.text.slice(0, 20000);
+          parts.push({ text: `\n\nФайл «${att.name || 'файл'}»:\n${text}` });
+        } else if (typeof att.data === 'string' && att.data && typeof att.mimeType === 'string' && att.mimeType) {
+          totalAttachmentData += att.data.length;
+          if (totalAttachmentData > 14 * 1024 * 1024) {
+            return error('Слишком большой объём вложений (максимум ~10 МБ файлов).', 413, request);
+          }
+          parts.push({ inlineData: { mimeType: att.mimeType, data: att.data } });
+        } else if (att.name) {
+          parts.push({ text: `\n\n[Прикреплён файл «${att.name}», содержимое недоступно]` });
+        }
+      }
+    }
+
+    if (parts.length === 0) continue;
+    contents.push({ role: m.role === 'assistant' ? 'model' : 'user', parts });
+  }
+
+  if (contents.length === 0) return error('Пустой запрос.', 400, request);
+
+  let systemText = systemMessages.join('\n\n');
+  if (webSearch) {
+    if (sources.length > 0) {
+      const context = sources
+        .map((item, i) => `[${i + 1}] ${item.title}\nURL: ${item.url}\n${item.snippet}`)
+        .join('\n\n');
+      systemText +=
+        `\n\nРезультаты поиска в интернете по запросу «${searchQuery}»:\n${context}\n\n` +
+        'Используй эти результаты как актуальные данные, если они относятся к вопросу. Можешь ссылаться на источники по номерам [1], [2] и т.д. Если результатов недостаточно, честно скажи об этом.';
+    } else {
+      systemText +=
+        '\n\nПоиск в интернете не дал результатов. Не выдумывай свежие факты — ответь на основе своих знаний и предупреди, что данные могут быть неактуальны.';
+    }
+  }
+
   const model = env.GEMINI_MODEL || 'gemini-3.1-flash-lite';
-  const upstreamBody = JSON.stringify({ model, messages, stream: true });
+  const nativeBody = {
+    contents,
+    generationConfig: {
+      thinkingConfig: thinking
+        ? { includeThoughts: true, thinkingLevel: 'high' }
+        : { thinkingLevel: 'low' },
+    },
+  };
+  if (systemText.trim()) {
+    nativeBody.systemInstruction = { parts: [{ text: systemText.trim() }] };
+  }
+
+  const endpoint = thinking
+    ? `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`
+    : `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`;
 
   let resp;
   try {
-    resp = await fetch('https://generativelanguage.googleapis.com/v1beta/openai/chat/completions', {
+    resp = await fetch(endpoint, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${env.GEMINI_API_KEY}`,
+        'x-goog-api-key': env.GEMINI_API_KEY,
       },
-      body: upstreamBody,
+      body: JSON.stringify(nativeBody),
     });
   } catch (err) {
     return error('Не удалось связаться с Gemini API.', 502, request);
@@ -298,41 +529,145 @@ async function handleChat(request, env) {
     return error(`Gemini API вернул ошибку ${resp.status}.${detail ? ` ${detail}` : ''}`, 502, request);
   }
 
-  const contentType = (resp.headers.get('content-type') || '').toLowerCase();
-  if (contentType.includes('text/event-stream') && resp.body) {
-    return new Response(resp.body, {
+  const encoder = new TextEncoder();
+  const enc = (obj) => encoder.encode(`data: ${JSON.stringify(obj)}\n\n`);
+
+  if (thinking) {
+    let data = null;
+    try {
+      const rawText = await resp.text();
+      data = rawText ? JSON.parse(rawText) : null;
+    } catch {
+      data = null;
+    }
+    const cand = data && data.candidates && data.candidates[0];
+    const parts = (cand && cand.content && cand.content.parts) || [];
+    let think = '';
+    let content = '';
+    for (const part of parts) {
+      if (!part || typeof part.text !== 'string') continue;
+      if (part.thought === true) think += part.text;
+      else content += part.text;
+    }
+    content = content.trim();
+    if (!content) return error('Gemini вернул пустой ответ.', 502, request);
+    let out = '';
+    if (sources.length > 0) out += `data: ${JSON.stringify({ type: 'sources', sources })}\n\n`;
+    if (think.trim()) out += `data: ${JSON.stringify({ type: 'thinking', delta: think.trim() })}\n\n`;
+    out += `data: ${JSON.stringify({ type: 'content', delta: content })}\n\n`;
+    out += 'data: [DONE]\n\n';
+    return new Response(out, {
       status: 200,
       headers: {
         'Content-Type': 'text/event-stream; charset=utf-8',
         'Cache-Control': 'no-cache, no-transform',
-        'X-Accel-Buffering': 'no',
         ...corsHeaders(request),
       },
     });
   }
 
-  // Fallback if upstream returned a normal JSON completion
-  let data = null;
-  try {
-    const rawText = await resp.text();
-    data = rawText ? JSON.parse(rawText) : null;
-  } catch {
-    data = null;
-  }
-  const choice = data && data.choices && data.choices[0];
-  let content = '';
-  if (choice && choice.message) {
-    if (typeof choice.message.content === 'string') {
-      content = choice.message.content;
-    } else if (Array.isArray(choice.message.content)) {
-      content = choice.message.content
-        .map((part) => (part && typeof part.text === 'string' ? part.text : ''))
-        .join('');
+  const upstreamType = (resp.headers.get('content-type') || '').toLowerCase();
+
+  if (!upstreamType.includes('text/event-stream') || !resp.body) {
+    let data = null;
+    try {
+      const rawText = await resp.text();
+      data = rawText ? JSON.parse(rawText) : null;
+    } catch {
+      data = null;
     }
+    const cand = data && data.candidates && data.candidates[0];
+    const parts = (cand && cand.content && cand.content.parts) || [];
+    let out = '';
+    if (sources.length > 0) out += `data: ${JSON.stringify({ type: 'sources', sources })}\n\n`;
+    let content = '';
+    let think = '';
+    for (const part of parts) {
+      if (typeof part.text !== 'string') continue;
+      if (part.thought === true) think += part.text;
+      else content += part.text;
+    }
+    if (think) out += `data: ${JSON.stringify({ type: 'thinking', delta: think })}\n\n`;
+    if (content) out += `data: ${JSON.stringify({ type: 'content', delta: content })}\n\n`;
+    out += 'data: [DONE]\n\n';
+    return new Response(out, {
+      status: 200,
+      headers: {
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache, no-transform',
+        ...corsHeaders(request),
+      },
+    });
   }
-  content = (content || '').trim();
-  if (!content) return error('Gemini вернул пустой ответ.', 502, request);
-  return json({ ok: true, content, model }, 200, request);
+
+  const upstreamReader = resp.body.getReader();
+  const stream = new ReadableStream({
+    async start(controller) {
+      try {
+        if (sources.length > 0) {
+          controller.enqueue(enc({ type: 'sources', sources }));
+        }
+        const decoder = new TextDecoder();
+        let buffer = '';
+        while (true) {
+          const { value, done } = await upstreamReader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          let idx;
+          while ((idx = buffer.indexOf('\n')) >= 0) {
+            const line = buffer.slice(0, idx).replace(/\r$/, '');
+            buffer = buffer.slice(idx + 1);
+            if (!line.startsWith('data:')) continue;
+            const payload = line.slice(5).trim();
+            if (!payload || payload === '[DONE]') continue;
+            let json;
+            try {
+              json = JSON.parse(payload);
+            } catch {
+              continue;
+            }
+            const cand = json.candidates && json.candidates[0];
+            const parts = (cand && cand.content && cand.content.parts) || [];
+            for (const part of parts) {
+              const text = part && part.text;
+              if (typeof text !== 'string' || !text) continue;
+              if (part.thought === true) {
+                controller.enqueue(enc({ type: 'thinking', delta: text }));
+              } else {
+                controller.enqueue(enc({ type: 'content', delta: text }));
+              }
+            }
+          }
+        }
+      } catch (err) {
+        controller.enqueue(enc({ type: 'error', error: 'Соединение с Gemini прервалось.' }));
+      } finally {
+        try {
+          controller.enqueue(encoder.encode('data: [DONE]\n\n'));
+          controller.close();
+        } catch {
+          // ignore
+        }
+      }
+    },
+    cancel() {
+      try {
+        upstreamReader.cancel();
+      } catch {
+        // ignore
+      }
+    },
+  });
+
+  return new Response(stream, {
+    status: 200,
+    headers: {
+      'Content-Type': 'text/event-stream; charset=utf-8',
+      'Cache-Control': 'no-cache, no-transform',
+      'X-Accel-Buffering': 'no',
+      ...corsHeaders(request),
+    },
+  });
 }
 
 function extractErrorMessage(data) {

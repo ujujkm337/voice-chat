@@ -51,6 +51,15 @@
     sendBtn: $('send-btn'),
     micBtn: $('mic-btn'),
     composerNote: $('composer-note'),
+    attachments: $('attachments'),
+    thinkingToggle: $('thinking-toggle'),
+    searchToggle: $('search-toggle'),
+    galleryBtn: $('gallery-btn'),
+    fileBtn: $('file-btn'),
+    cameraBtn: $('camera-btn'),
+    galleryInput: $('gallery-input'),
+    fileInput: $('file-input'),
+    cameraInput: $('camera-input'),
     toasts: $('toasts'),
     audio: $('audio-player'),
     authModal: $('auth-modal'),
@@ -90,6 +99,9 @@
     currentLlmController: null,
     stopRequested: false,
     streamingMessageId: null,
+    thinkingMode: false,
+    webSearchMode: false,
+    pendingAttachments: [],
   }
 
   class AppError extends Error {
@@ -187,11 +199,38 @@
                 (m.role === 'user' || m.role === 'assistant') &&
                 typeof m.content === 'string'
             )
-            .map((m) => ({
-              id: typeof m.id === 'string' && m.id ? m.id : makeId(),
-              role: m.role,
-              content: m.content,
-            }))
+            .map((m) => {
+              const attachments = Array.isArray(m.attachments)
+                ? m.attachments
+                    .filter((a) => a && typeof a === 'object' && typeof a.name === 'string')
+                    .map((a) => ({
+                      id: typeof a.id === 'string' && a.id ? a.id : makeId(),
+                      name: a.name.slice(0, 200),
+                      type: typeof a.type === 'string' ? a.type : '',
+                      size: Number(a.size) || 0,
+                      kind: a.kind === 'image' || a.kind === 'text' ? a.kind : 'file',
+                      mimeType: typeof a.mimeType === 'string' ? a.mimeType : 'application/octet-stream',
+                    }))
+                : []
+              const sources = Array.isArray(m.sources)
+                ? m.sources
+                    .filter((src) => src && typeof src.title === 'string' && typeof src.url === 'string')
+                    .slice(0, 6)
+                    .map((src) => ({
+                      title: src.title.slice(0, 200),
+                      url: src.url,
+                      snippet: typeof src.snippet === 'string' ? src.snippet.slice(0, 500) : '',
+                    }))
+                : []
+              return {
+                id: typeof m.id === 'string' && m.id ? m.id : makeId(),
+                role: m.role,
+                content: m.content,
+                thinking: typeof m.thinking === 'string' ? m.thinking : '',
+                sources,
+                attachments,
+              }
+            })
         : []
       const createdAt = Number(c.createdAt) || Date.now()
       const updatedAt = Number(c.updatedAt) || createdAt
@@ -242,12 +281,38 @@
     return { conversations: [], activeId: null }
   }
 
+  function conversationForStorage(conv) {
+    return {
+      id: conv.id,
+      title: conv.title,
+      createdAt: conv.createdAt,
+      updatedAt: conv.updatedAt,
+      messages: conv.messages.map((m) => ({
+        id: m.id,
+        role: m.role,
+        content: m.content,
+        thinking: m.thinking || '',
+        sources: Array.isArray(m.sources) ? m.sources : [],
+        attachments: Array.isArray(m.attachments)
+          ? m.attachments.map((a) => ({
+              id: a.id,
+              name: a.name,
+              type: a.type || '',
+              size: a.size || 0,
+              kind: a.kind || 'file',
+              mimeType: a.mimeType || 'application/octet-stream',
+            }))
+          : [],
+      })),
+    }
+  }
+
   function persistLocalState() {
     try {
       sessionStorage.setItem(
         LOCAL_STATE_KEY,
         JSON.stringify({
-          conversations: state.conversations,
+          conversations: state.conversations.map(conversationForStorage),
           activeId: state.activeId,
         })
       )
@@ -336,13 +401,7 @@
   function buildCloudState() {
     return {
       settings: state.settings,
-      conversations: state.conversations.map((c) => ({
-        id: c.id,
-        title: c.title,
-        createdAt: c.createdAt,
-        updatedAt: c.updatedAt,
-        messages: c.messages.map((m) => ({ id: m.id, role: m.role, content: m.content })),
-      })),
+      conversations: state.conversations.map(conversationForStorage),
       activeId: state.activeId,
     }
   }
@@ -846,22 +905,97 @@
     const messages = currentMessages()
 
     messages.forEach((msg) => {
+      const isStreaming = state.streamingMessageId === msg.id
       const wrap = document.createElement('div')
-      wrap.className = `msg ${msg.role}${state.streamingMessageId === msg.id ? ' streaming' : ''}`
+      wrap.className = `msg ${msg.role}${isStreaming ? ' streaming' : ''}`
       wrap.dataset.id = msg.id
 
       const role = document.createElement('div')
       role.className = 'msg-role'
       role.textContent = msg.role === 'user' ? 'Вы' : 'ИИ'
-
-      const bubble = document.createElement('div')
-      bubble.className = 'bubble'
-      bubble.textContent = msg.content
-
       wrap.appendChild(role)
-      wrap.appendChild(bubble)
 
-      if (msg.role === 'assistant' && state.streamingMessageId !== msg.id) {
+      if (msg.thinking) {
+        const details = document.createElement('details')
+        details.className = 'thinking-block'
+        details.open = isStreaming
+        const summary = document.createElement('summary')
+        summary.textContent = 'Размышления'
+        const thinkingText = document.createElement('div')
+        thinkingText.className = 'thinking-text'
+        thinkingText.textContent = msg.thinking
+        details.appendChild(summary)
+        details.appendChild(thinkingText)
+        wrap.appendChild(details)
+      }
+
+      const hasContent = typeof msg.content === 'string' && msg.content.length > 0
+      const hasAttachments = Array.isArray(msg.attachments) && msg.attachments.length > 0
+      if (hasContent || isStreaming || !hasAttachments) {
+        const bubble = document.createElement('div')
+        bubble.className = 'bubble'
+        bubble.textContent = msg.content || ''
+        wrap.appendChild(bubble)
+      }
+
+      if (hasAttachments) {
+        const attWrap = document.createElement('div')
+        attWrap.className = 'msg-attachments'
+        msg.attachments.forEach((att) => {
+          const chip = document.createElement('div')
+          chip.className = 'msg-attachment'
+          if (att.kind === 'image' && att.previewUrl) {
+            const img = document.createElement('img')
+            img.src = att.previewUrl
+            img.alt = att.name || 'Фото'
+            chip.appendChild(img)
+          } else {
+            const icon = document.createElement('span')
+            icon.className = 'attachment-file-icon'
+            icon.textContent = att.kind === 'image' ? 'IMG' : att.kind === 'text' ? 'TXT' : 'FILE'
+            chip.appendChild(icon)
+          }
+          const name = document.createElement('span')
+          name.textContent = att.name || 'файл'
+          name.title = att.name || ''
+          chip.appendChild(name)
+          attWrap.appendChild(chip)
+        })
+        wrap.appendChild(attWrap)
+      }
+
+      if (Array.isArray(msg.sources) && msg.sources.length > 0) {
+        const sources = document.createElement('div')
+        sources.className = 'sources'
+        const title = document.createElement('div')
+        title.className = 'sources-title'
+        title.textContent = 'Источники'
+        const list = document.createElement('div')
+        list.className = 'sources-list'
+        msg.sources.forEach((src) => {
+          if (!src || typeof src.url !== 'string' || !/^https?:\/\//i.test(src.url)) return
+          const link = document.createElement('a')
+          link.className = 'source-link'
+          link.href = src.url
+          link.target = '_blank'
+          link.rel = 'noopener noreferrer'
+          link.textContent = src.title || src.url
+          const host = document.createElement('span')
+          host.className = 'source-host'
+          try {
+            host.textContent = new URL(src.url).hostname
+          } catch {
+            host.textContent = src.url
+          }
+          link.appendChild(host)
+          list.appendChild(link)
+        })
+        sources.appendChild(title)
+        sources.appendChild(list)
+        wrap.appendChild(sources)
+      }
+
+      if (msg.role === 'assistant' && state.streamingMessageId !== msg.id && hasContent) {
         const actions = document.createElement('div')
         actions.className = 'msg-actions'
 
@@ -926,11 +1060,13 @@
     updateSendState()
   }
 
-  function updateStreamingBubble(id, text) {
+  function updateStreamingMessageUI(id, msg) {
     const node = els.messages.querySelector(`.msg[data-id="${id}"]`)
     if (!node) return
     const bubble = node.querySelector('.bubble')
-    if (bubble) bubble.textContent = text
+    if (bubble) bubble.textContent = msg.content || ''
+    const thinking = node.querySelector('.thinking-text')
+    if (thinking) thinking.textContent = msg.thinking || ''
     els.chat.scrollTop = els.chat.scrollHeight
   }
 
@@ -966,7 +1102,8 @@
     els.sendBtn.classList.remove('stop')
     els.sendBtn.setAttribute('aria-label', 'Отправить')
     els.sendBtn.title = 'Отправить'
-    els.sendBtn.disabled = els.input.value.trim().length === 0
+    els.sendBtn.disabled =
+      els.input.value.trim().length === 0 && state.pendingAttachments.length === 0
     els.sendBtn.innerHTML = SEND_ICON
   }
 
@@ -1148,17 +1285,31 @@
     return ''
   }
 
-  async function requestLLM(history, onDelta) {
+  async function requestLLM(history, handlers = {}) {
     const s = state.settings
     const messages = []
     if (s.systemPrompt.trim()) {
       messages.push({ role: 'system', content: s.systemPrompt.trim() })
     }
     history.forEach((m) => {
-      messages.push({ role: m.role, content: m.content })
+      const payload = { role: m.role, content: m.content || '' }
+      if (m.role === 'user' && Array.isArray(m.attachments) && m.attachments.length > 0) {
+        payload.attachments = m.attachments.map((a) => ({
+          name: a.name,
+          kind: a.kind,
+          mimeType: a.mimeType,
+          size: a.size,
+          text: a.kind === 'text' ? a.text || '' : undefined,
+          data: a.kind !== 'text' ? a.data || '' : undefined,
+        }))
+      }
+      messages.push(payload)
     })
 
-    const headers = { 'Content-Type': 'application/json', Accept: 'text/event-stream, application/json' }
+    const headers = {
+      'Content-Type': 'application/json',
+      Accept: 'text/event-stream, application/json',
+    }
     if (state.authToken) headers.Authorization = `Bearer ${state.authToken}`
 
     const controller = new AbortController()
@@ -1167,7 +1318,7 @@
     const timer = window.setTimeout(() => {
       timedOut = true
       controller.abort()
-    }, 120000)
+    }, 180000)
 
     try {
       let resp
@@ -1175,7 +1326,11 @@
         resp = await fetch(`${API_BASE}/api/chat`, {
           method: 'POST',
           headers,
-          body: JSON.stringify({ messages }),
+          body: JSON.stringify({
+            messages,
+            thinking: state.thinkingMode,
+            webSearch: state.webSearchMode,
+          }),
           signal: controller.signal,
         })
       } catch (err) {
@@ -1208,72 +1363,111 @@
         throw new AppError(message, { kind: 'llm', status: resp.status })
       }
 
-      if (contentType.includes('application/json')) {
-        const data = await resp.json()
-        const content = data && typeof data.content === 'string' ? data.content.trim() : ''
-        if (!content) throw new AppError('Сервер ИИ вернул пустой ответ. Попробуй ещё раз.', { kind: 'llm' })
-        if (onDelta) onDelta(content)
-        return content
-      }
+      let fullContent = ''
+      let fullThinking = ''
+      let sources = []
+      let streamError = null
 
-      if (!resp.body) {
-        throw new AppError('Браузер не поддерживает потоковый ответ сервера.', { kind: 'llm' })
-      }
-
-      const reader = resp.body.getReader()
-      const decoder = new TextDecoder()
-      let buffer = ''
-      let full = ''
-
-      try {
-        while (true) {
-          const { value, done } = await reader.read()
-          if (done) break
-          buffer += decoder.decode(value, { stream: true })
-
-          let newlineIndex
-          while ((newlineIndex = buffer.indexOf('\n')) >= 0) {
-            const line = buffer.slice(0, newlineIndex).replace(/\r$/, '')
-            buffer = buffer.slice(newlineIndex + 1)
-            if (!line.startsWith('data:')) continue
-            const payload = line.slice(5).trim()
-            if (!payload || payload === '[DONE]') continue
-            let json
-            try {
-              json = JSON.parse(payload)
-            } catch {
-              continue
-            }
-            const choice = json && json.choices && json.choices[0]
-            const delta = choice && (choice.delta || choice.message)
-            if (!delta) continue
-            let piece = ''
-            if (typeof delta.content === 'string') {
-              piece = delta.content
-            } else if (Array.isArray(delta.content)) {
-              piece = delta.content.map((part) => (part && typeof part.text === 'string' ? part.text : '')).join('')
-            }
-            if (piece) {
-              full += piece
-              if (onDelta) onDelta(full)
-            }
+      const handleEvent = (json) => {
+        if (!json || typeof json !== 'object') return
+        if (json.type === 'sources') {
+          sources = Array.isArray(json.sources) ? json.sources : []
+          if (handlers.onSources) handlers.onSources(sources)
+          return
+        }
+        if (json.type === 'thinking' && typeof json.delta === 'string') {
+          fullThinking += json.delta
+          if (handlers.onThinking) handlers.onThinking(fullThinking)
+          return
+        }
+        if (json.type === 'content' && typeof json.delta === 'string') {
+          fullContent += json.delta
+          if (handlers.onContent) handlers.onContent(fullContent)
+          return
+        }
+        if (json.type === 'error') {
+          streamError = new AppError(json.error || 'Ошибка генерации ответа.', { kind: 'llm' })
+          return
+        }
+        // Backward-compatible OpenAI chunk format
+        const choice = json.choices && json.choices[0]
+        const delta = choice && (choice.delta || choice.message)
+        if (delta) {
+          let piece = ''
+          if (typeof delta.content === 'string') piece = delta.content
+          else if (Array.isArray(delta.content)) {
+            piece = delta.content
+              .map((part) => (part && typeof part.text === 'string' ? part.text : ''))
+              .join('')
+          }
+          if (piece) {
+            fullContent += piece
+            if (handlers.onContent) handlers.onContent(fullContent)
           }
         }
-      } catch (err) {
-        if (state.stopRequested || (controller.signal.aborted && !timedOut)) {
-          throw new AppError('Генерация остановлена.', { kind: 'aborted' })
-        }
-        if (timedOut) {
-          throw new AppError('Превышено время ожидания ответа. Проверь соединение и попробуй ещё раз.', { kind: 'llm' })
-        }
-        throw err
       }
 
-      const content = full.trim()
+      if (contentType.includes('application/json')) {
+        const data = await resp.json()
+        if (data && typeof data.content === 'string') fullContent = data.content
+        if (data && typeof data.thinking === 'string') fullThinking = data.thinking
+        if (data && Array.isArray(data.sources)) sources = data.sources
+        if (fullThinking && handlers.onThinking) handlers.onThinking(fullThinking)
+        if (fullContent && handlers.onContent) handlers.onContent(fullContent)
+        if (sources.length && handlers.onSources) handlers.onSources(sources)
+      } else {
+        if (!resp.body) {
+          throw new AppError('Браузер не поддерживает потоковый ответ сервера.', { kind: 'llm' })
+        }
+        const reader = resp.body.getReader()
+        const decoder = new TextDecoder()
+        let buffer = ''
+
+        try {
+          while (true) {
+            const { value, done } = await reader.read()
+            if (done) break
+            buffer += decoder.decode(value, { stream: true })
+
+            let newlineIndex
+            while ((newlineIndex = buffer.indexOf('\n')) >= 0) {
+              const line = buffer.slice(0, newlineIndex).replace(/\r$/, '')
+              buffer = buffer.slice(newlineIndex + 1)
+              if (!line.startsWith('data:')) continue
+              const payload = line.slice(5).trim()
+              if (!payload || payload === '[DONE]') continue
+              let json
+              try {
+                json = JSON.parse(payload)
+              } catch {
+                continue
+              }
+              handleEvent(json)
+              if (streamError) throw streamError
+            }
+          }
+        } catch (err) {
+          if (streamError) throw streamError
+          if (state.stopRequested || (controller.signal.aborted && !timedOut)) {
+            throw new AppError('Генерация остановлена.', { kind: 'aborted' })
+          }
+          if (timedOut) {
+            throw new AppError('Превышено время ожидания ответа. Проверь соединение и попробуй ещё раз.', { kind: 'llm' })
+          }
+          throw err
+        }
+      }
+
+      if (streamError) throw streamError
+      const content = fullContent.trim()
       if (!content) {
         throw new AppError('Сервер ИИ вернул пустой ответ. Попробуй ещё раз.', { kind: 'llm' })
       }
-      return content
+      return {
+        content,
+        thinking: fullThinking.trim(),
+        sources,
+      }
     } finally {
       window.clearTimeout(timer)
       if (state.currentLlmController === controller) state.currentLlmController = null
@@ -1283,49 +1477,84 @@
   async function sendMessage() {
     if (state.isSending) return
     const text = els.input.value.trim()
-    if (!text) return
+    const attachments = state.pendingAttachments.slice()
+    if (!text && attachments.length === 0) return
 
     const conv = ensureActiveConversation()
-    const userMsg = { id: makeId(), role: 'user', content: text }
+    const userMsg = {
+      id: makeId(),
+      role: 'user',
+      content: text,
+      attachments,
+    }
     conv.messages.push(userMsg)
     if (conv.messages.filter((m) => m.role === 'user').length === 1) {
-      conv.title = titleFromText(text)
+      conv.title = titleFromText(text || (attachments[0] && attachments[0].name) || 'Новый чат')
     }
     touchConversation(conv)
+    state.pendingAttachments = []
+    renderAttachments()
     persistState()
     els.input.value = ''
     autoResizeInput()
     state.isSending = true
     state.streamingMessageId = null
     state.stopRequested = false
+    let pendingSources = []
     renderConversations()
     renderMessages()
     updateSendState()
 
+    const ensureStreamingMessage = () => {
+      let assistantMsg = conv.messages.find(
+        (m) => m.id === state.streamingMessageId && m.role === 'assistant'
+      )
+      if (!assistantMsg) {
+        assistantMsg = { id: makeId(), role: 'assistant', content: '', thinking: '', sources: pendingSources }
+        conv.messages.push(assistantMsg)
+        state.streamingMessageId = assistantMsg.id
+        renderMessages()
+      }
+      return assistantMsg
+    }
+
     try {
-      const content = await requestLLM(conv.messages, (fullText) => {
-        let assistantMsg = conv.messages.find(
-          (m) => m.id === state.streamingMessageId && m.role === 'assistant'
-        )
-        if (!assistantMsg) {
-          assistantMsg = { id: makeId(), role: 'assistant', content: '' }
-          conv.messages.push(assistantMsg)
-          state.streamingMessageId = assistantMsg.id
-          renderMessages()
-        }
-        assistantMsg.content = fullText
-        touchConversation(conv)
-        updateStreamingBubble(assistantMsg.id, fullText)
+      const result = await requestLLM(conv.messages, {
+        onSources: (sources) => {
+          pendingSources = sources
+        },
+        onThinking: (fullThinking) => {
+          const assistantMsg = ensureStreamingMessage()
+          if (!assistantMsg.sources || assistantMsg.sources.length === 0) assistantMsg.sources = pendingSources
+          assistantMsg.thinking = fullThinking
+          touchConversation(conv)
+          updateStreamingMessageUI(assistantMsg.id, assistantMsg)
+        },
+        onContent: (fullContent) => {
+          const assistantMsg = ensureStreamingMessage()
+          if (!assistantMsg.sources || assistantMsg.sources.length === 0) assistantMsg.sources = pendingSources
+          assistantMsg.content = fullContent
+          touchConversation(conv)
+          updateStreamingMessageUI(assistantMsg.id, assistantMsg)
+        },
       })
 
       let assistantMsg = conv.messages.find(
         (m) => m.id === state.streamingMessageId && m.role === 'assistant'
       )
       if (!assistantMsg) {
-        assistantMsg = { id: makeId(), role: 'assistant', content: content }
+        assistantMsg = {
+          id: makeId(),
+          role: 'assistant',
+          content: result.content,
+          thinking: result.thinking,
+          sources: result.sources.length ? result.sources : pendingSources,
+        }
         conv.messages.push(assistantMsg)
       } else {
-        assistantMsg.content = content
+        assistantMsg.content = result.content
+        assistantMsg.thinking = result.thinking || assistantMsg.thinking || ''
+        assistantMsg.sources = result.sources.length ? result.sources : pendingSources.length ? pendingSources : assistantMsg.sources || []
       }
       touchConversation(conv)
       state.streamingMessageId = null
@@ -1351,8 +1580,9 @@
         state.isSending = false
         state.streamingMessageId = null
         if (partial) {
-          partial.content = partial.content.trim()
-          if (partial.content) {
+          partial.content = (partial.content || '').trim()
+          partial.thinking = (partial.thinking || '').trim()
+          if (partial.content || partial.thinking) {
             touchConversation(conv)
             persistState()
           } else {
@@ -1369,8 +1599,9 @@
       state.isSending = false
       state.streamingMessageId = null
       if (partial) {
-        partial.content = partial.content.trim()
-        if (!partial.content) {
+        partial.content = (partial.content || '').trim()
+        partial.thinking = (partial.thinking || '').trim()
+        if (!partial.content && !partial.thinking) {
           conv.messages = conv.messages.filter((m) => m.id !== partial.id)
         } else {
           touchConversation(conv)
@@ -1587,6 +1818,175 @@
     toast('Чат очищен.', 'success')
   }
 
+  /* ---------------------------- Attachments & modes ---------------------------- */
+
+  const MAX_FILE_SIZE = 5 * 1024 * 1024
+  const MAX_TOTAL_SIZE = 10 * 1024 * 1024
+  const MAX_FILES = 5
+
+  function formatFileSize(bytes) {
+    const n = Number(bytes) || 0
+    if (n < 1024) return `${n} Б`
+    if (n < 1024 * 1024) return `${Math.round(n / 1024)} КБ`
+    return `${(n / (1024 * 1024)).toFixed(1)} МБ`
+  }
+
+  function isTextFile(file) {
+    const type = (file.type || '').toLowerCase()
+    if (type.startsWith('text/')) return true
+    if (['application/json', 'application/xml', 'application/javascript', 'application/x-yaml', 'application/x-sh'].includes(type)) {
+      return true
+    }
+    const name = (file.name || '').toLowerCase()
+    return /\.(txt|md|markdown|json|csv|tsv|xml|yaml|yml|toml|ini|cfg|conf|log|js|mjs|cjs|ts|tsx|jsx|css|scss|html|htm|py|java|c|cpp|h|hpp|cs|go|rs|rb|php|sh|bash|zsh|sql|env|gitignore)$/i.test(name)
+  }
+
+  function readFileAsText(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader()
+      reader.onload = () => resolve(String(reader.result || ''))
+      reader.onerror = () => reject(reader.error || new Error('Не удалось прочитать файл'))
+      reader.readAsText(file)
+    })
+  }
+
+  function readFileAsDataUrl(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader()
+      reader.onload = () => resolve(String(reader.result || ''))
+      reader.onerror = () => reject(reader.error || new Error('Не удалось прочитать файл'))
+      reader.readAsDataURL(file)
+    })
+  }
+
+  function pendingTotalSize() {
+    return state.pendingAttachments.reduce((sum, a) => sum + (Number(a.size) || 0), 0)
+  }
+
+  async function addFiles(fileList) {
+    const files = Array.from(fileList || [])
+    if (files.length === 0) return
+    for (const file of files) {
+      if (state.pendingAttachments.length >= MAX_FILES) {
+        toast(`Можно прикрепить не больше ${MAX_FILES} файлов за раз.`, 'error')
+        break
+      }
+      if (file.size > MAX_FILE_SIZE) {
+        toast(`Файл «${file.name}» больше 5 МБ и не добавлен.`, 'error')
+        continue
+      }
+      if (pendingTotalSize() + file.size > MAX_TOTAL_SIZE) {
+        toast('Суммарный размер вложений превышает 10 МБ.', 'error')
+        break
+      }
+      const kind = (file.type || '').startsWith('image/') ? 'image' : isTextFile(file) ? 'text' : 'file'
+      const entry = {
+        id: makeId(),
+        name: file.name || 'файл',
+        type: file.type || '',
+        size: file.size || 0,
+        kind,
+        mimeType: file.type || 'application/octet-stream',
+      }
+      try {
+        if (kind === 'text') {
+          let text = await readFileAsText(file)
+          if (text.length > 40000) text = `${text.slice(0, 40000)}\n…`
+          entry.text = text
+        } else {
+          const dataUrl = await readFileAsDataUrl(file)
+          entry.data = dataUrl.includes(',') ? dataUrl.slice(dataUrl.indexOf(',') + 1) : ''
+          if (kind === 'image') entry.previewUrl = URL.createObjectURL(file)
+        }
+        state.pendingAttachments.push(entry)
+      } catch {
+        toast(`Не удалось прочитать файл «${file.name}».`, 'error')
+      }
+    }
+    renderAttachments()
+    updateSendState()
+  }
+
+  function removeAttachment(id) {
+    const att = state.pendingAttachments.find((a) => a.id === id)
+    if (att && att.previewUrl) {
+      try {
+        URL.revokeObjectURL(att.previewUrl)
+      } catch {
+        // ignore
+      }
+    }
+    state.pendingAttachments = state.pendingAttachments.filter((a) => a.id !== id)
+    renderAttachments()
+    updateSendState()
+  }
+
+  function renderAttachments() {
+    els.attachments.textContent = ''
+    const list = state.pendingAttachments
+    els.attachments.classList.toggle('hidden', list.length === 0)
+    list.forEach((att) => {
+      const chip = document.createElement('div')
+      chip.className = 'attachment-chip'
+
+      if (att.kind === 'image' && att.previewUrl) {
+        const img = document.createElement('img')
+        img.className = 'attachment-thumb'
+        img.src = att.previewUrl
+        img.alt = att.name || 'Фото'
+        chip.appendChild(img)
+      } else {
+        const icon = document.createElement('div')
+        icon.className = 'attachment-file-icon'
+        icon.textContent = att.kind === 'text' ? 'TXT' : att.kind === 'image' ? 'IMG' : 'FILE'
+        chip.appendChild(icon)
+      }
+
+      const meta = document.createElement('div')
+      meta.className = 'attachment-meta'
+      const name = document.createElement('div')
+      name.className = 'attachment-name'
+      name.textContent = att.name || 'файл'
+      name.title = att.name || ''
+      const size = document.createElement('div')
+      size.className = 'attachment-size'
+      size.textContent = formatFileSize(att.size)
+      meta.appendChild(name)
+      meta.appendChild(size)
+      chip.appendChild(meta)
+
+      const remove = document.createElement('button')
+      remove.type = 'button'
+      remove.className = 'attachment-remove'
+      remove.setAttribute('aria-label', `Убрать ${att.name || 'файл'}`)
+      remove.title = 'Убрать'
+      remove.textContent = '×'
+      remove.addEventListener('click', () => removeAttachment(att.id))
+      chip.appendChild(remove)
+
+      els.attachments.appendChild(chip)
+    })
+  }
+
+  function setModeButton(btn, active) {
+    btn.classList.toggle('active', active)
+    btn.setAttribute('aria-pressed', String(active))
+  }
+
+  function toggleThinkingMode() {
+    state.thinkingMode = !state.thinkingMode
+    setModeButton(els.thinkingToggle, state.thinkingMode)
+  }
+
+  function toggleWebSearchMode() {
+    state.webSearchMode = !state.webSearchMode
+    setModeButton(els.searchToggle, state.webSearchMode)
+  }
+
+  function triggerFileInput(input) {
+    if (input) input.click()
+  }
+
   /* ---------------------------- Events ---------------------------- */
 
   const settingInputs = [els.systemPrompt, els.localVoice, els.autoSpeak]
@@ -1623,6 +2023,25 @@
   els.authBackdrop.addEventListener('click', closeAuth)
   document.querySelectorAll('.auth-tab').forEach((tab) => {
     tab.addEventListener('click', () => setAuthMode(tab.dataset.authMode))
+  })
+
+  els.thinkingToggle.addEventListener('click', toggleThinkingMode)
+  els.searchToggle.addEventListener('click', toggleWebSearchMode)
+  els.galleryBtn.addEventListener('click', () => triggerFileInput(els.galleryInput))
+  els.fileBtn.addEventListener('click', () => triggerFileInput(els.fileInput))
+  els.cameraBtn.addEventListener('click', () => triggerFileInput(els.cameraInput))
+
+  els.galleryInput.addEventListener('change', (event) => {
+    addFiles(event.target.files)
+    event.target.value = ''
+  })
+  els.fileInput.addEventListener('change', (event) => {
+    addFiles(event.target.files)
+    event.target.value = ''
+  })
+  els.cameraInput.addEventListener('change', (event) => {
+    addFiles(event.target.files)
+    event.target.value = ''
   })
 
   els.composer.addEventListener('submit', (event) => {
@@ -1678,6 +2097,9 @@
   fillForm()
   initSpeechRecognition()
   setSidebarTab('settings')
+  setModeButton(els.thinkingToggle, state.thinkingMode)
+  setModeButton(els.searchToggle, state.webSearchMode)
+  renderAttachments()
   renderAll()
   autoResizeInput()
   updateAccountUI()
