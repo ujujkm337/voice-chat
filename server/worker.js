@@ -6,7 +6,7 @@ const MAX_STATE_BYTES = 900 * 1024;
 // ---------------------------------------------------------------------------
 // API gateway (OpenAI-compatible) constants
 // ---------------------------------------------------------------------------
-const GW_VERSION = '1.0.0';
+const GW_VERSION = '1.1.0';
 const GW_KEY_PREFIX = 'sk-703070-';
 const GW_MAX_ACTIVE_KEYS = 10;
 const GW_DEFAULT_HOURLY_LIMIT = 60;
@@ -1930,13 +1930,318 @@ async function handleGatewayConfig(request, env) {
   });
 }
 
+function buildOpenApi(env) {
+  const mode = gatewayMode(env);
+  const limits = gatewayLimits(env);
+  const errorSchema = {
+    type: 'object',
+    required: ['error'],
+    properties: {
+      error: {
+        type: 'object',
+        required: ['message', 'type'],
+        properties: {
+          message: { type: 'string' },
+          type: { type: 'string', examples: ['invalid_request_error', 'rate_limit_error', 'upstream_error'] },
+          code: { type: 'string', examples: ['missing_api_key', 'invalid_api_key', 'api_key_revoked', 'rate_limit_exceeded'] },
+        },
+      },
+    },
+  };
+  const errorResponse = (description) => ({
+    description,
+    content: { 'application/json': { schema: { $ref: '#/components/schemas/Error' } } },
+  });
+
+  return {
+    openapi: '3.1.0',
+    info: {
+      title: '703070 API Gateway',
+      version: GW_VERSION,
+      description:
+        'OpenAI-совместимый шлюз: ключи выдаются на https://api.703070.xyz/, запросы проксируются в upstream-провайдера ' +
+        'серверным ключом. Текущий режим: ' +
+        mode +
+        '. Лимиты на ключ: ' +
+        limits.hourly +
+        '/час, ' +
+        limits.daily +
+        '/сутки.',
+      contact: { url: 'https://api.703070.xyz/' },
+    },
+    servers: [{ url: 'https://api.703070.xyz', description: 'production' }],
+    security: [{ bearerAuth: [] }],
+    tags: [
+      { name: 'gateway', description: 'OpenAI-совместимые эндпоинты (ключ sk-703070-…)' },
+      { name: 'account', description: 'Аккаунт и управление ключами (сессионный токен)' },
+      { name: 'meta', description: 'Служебное' },
+    ],
+    components: {
+      securitySchemes: {
+        bearerAuth: {
+          type: 'http',
+          scheme: 'bearer',
+          bearerFormat: 'sk-703070-…',
+          description: 'API-ключ из кабинета. Альтернатива: заголовок x-api-key.',
+        },
+        sessionAuth: {
+          type: 'http',
+          scheme: 'bearer',
+          description: 'Сессионный токен из POST /api/login (для управления ключами).',
+        },
+      },
+      schemas: {
+        Error: errorSchema,
+        ChatMessage: {
+          type: 'object',
+          required: ['role', 'content'],
+          properties: {
+            role: { type: 'string', enum: ['system', 'developer', 'user', 'assistant'] },
+            content: {
+              oneOf: [
+                { type: 'string' },
+                {
+                  type: 'array',
+                  items: {
+                    type: 'object',
+                    properties: {
+                      type: { type: 'string', enum: ['text', 'image_url'] },
+                      text: { type: 'string' },
+                      image_url: { type: 'object', properties: { url: { type: 'string', description: 'data: URL или http(s) ссылка' } } },
+                    },
+                  },
+                },
+              ],
+            },
+          },
+        },
+        ChatCompletionRequest: {
+          type: 'object',
+          required: ['model', 'messages'],
+          properties: {
+            model: { type: 'string', examples: ['gemini-3.1-flash-lite'] },
+            messages: { type: 'array', items: { $ref: '#/components/schemas/ChatMessage' } },
+            stream: { type: 'boolean', default: false, description: 'true → text/event-stream с чанками chat.completion.chunk' },
+            temperature: { type: 'number', minimum: 0, maximum: 2 },
+            top_p: { type: 'number', minimum: 0, maximum: 1 },
+            max_tokens: { type: 'integer', minimum: 1 },
+            max_completion_tokens: { type: 'integer', minimum: 1 },
+            stop: { oneOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }] },
+          },
+        },
+        ChatCompletion: {
+          type: 'object',
+          properties: {
+            id: { type: 'string' },
+            object: { type: 'string', examples: ['chat.completion'] },
+            created: { type: 'integer' },
+            model: { type: 'string' },
+            choices: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  index: { type: 'integer' },
+                  message: { type: 'object', properties: { role: { type: 'string' }, content: { type: 'string' } } },
+                  finish_reason: { type: 'string', examples: ['stop', 'length', 'content_filter'] },
+                },
+              },
+            },
+            usage: {
+              type: 'object',
+              properties: { prompt_tokens: { type: 'integer' }, completion_tokens: { type: 'integer' }, total_tokens: { type: 'integer' } },
+            },
+          },
+        },
+        ApiKey: {
+          type: 'object',
+          properties: {
+            id: { type: 'string', examples: ['key_9f2c41ab77d0'] },
+            name: { type: 'string' },
+            prefix: { type: 'string', examples: ['sk-703070-AbCd…WXYZ'] },
+            createdAt: { type: 'integer', description: 'unix ms' },
+            lastUsedAt: { type: ['integer', 'null'], description: 'unix ms' },
+            revoked: { type: 'boolean' },
+            usage: { type: 'object', properties: { hour: { type: 'integer' }, day: { type: 'integer' } } },
+          },
+        },
+      },
+    },
+    paths: {
+      '/v1/chat/completions': {
+        post: {
+          tags: ['gateway'],
+          summary: 'OpenAI Chat Completions',
+          description: 'Проксирует запрос в upstream (серверный ключ подставляется вместо пользовательского). Поддерживает stream: true (SSE passthrough).',
+          requestBody: { required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/ChatCompletionRequest' } } } },
+          responses: {
+            200: {
+              description: 'Ответ модели (JSON или text/event-stream при stream: true)',
+              content: { 'application/json': { schema: { $ref: '#/components/schemas/ChatCompletion' } } },
+            },
+            400: errorResponse('Некорректный запрос'),
+            401: errorResponse('Нет ключа / неверный / отозванный ключ'),
+            429: errorResponse('Превышен лимит запросов'),
+            502: errorResponse('Ошибка upstream'),
+            503: errorResponse('Upstream не настроен'),
+          },
+        },
+      },
+      '/v1/models': {
+        get: {
+          tags: ['gateway'],
+          summary: 'Список моделей',
+          responses: {
+            200: {
+              description: 'Список моделей в формате OpenAI',
+              content: {
+                'application/json': {
+                  schema: {
+                    type: 'object',
+                    properties: {
+                      object: { type: 'string', examples: ['list'] },
+                      data: {
+                        type: 'array',
+                        items: {
+                          type: 'object',
+                          properties: { id: { type: 'string' }, object: { type: 'string' }, created: { type: 'integer' }, owned_by: { type: 'string' } },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+            401: errorResponse('Нет/неверный ключ'),
+            503: errorResponse('Список моделей недоступен'),
+          },
+        },
+      },
+      '/v1/responses': {
+        post: {
+          tags: ['gateway'],
+          summary: 'Passthrough к upstream Responses API',
+          description: 'Работает только в режиме upstream-proxy (заданы UPSTREAM_BASE_URL/UPSTREAM_API_KEY). Иначе 501.',
+          responses: { 200: { description: 'Ответ upstream' }, 501: errorResponse('Режим не поддерживает этот API') },
+        },
+      },
+      '/v1/messages': {
+        post: {
+          tags: ['gateway'],
+          summary: 'Passthrough к upstream Messages API (Anthropic-формат)',
+          description: 'Работает только в режиме upstream-proxy. Иначе 501.',
+          responses: { 200: { description: 'Ответ upstream' }, 501: errorResponse('Режим не поддерживает этот API') },
+        },
+      },
+      '/api/register': {
+        post: {
+          tags: ['account'],
+          security: [],
+          summary: 'Регистрация',
+          requestBody: {
+            required: true,
+            content: {
+              'application/json': {
+                schema: { type: 'object', required: ['username', 'password'], properties: { username: { type: 'string' }, password: { type: 'string' } } },
+              },
+            },
+          },
+          responses: {
+            201: { description: 'Создан, возвращает session token' },
+            409: errorResponse('Логин занят'),
+          },
+        },
+      },
+      '/api/login': {
+        post: {
+          tags: ['account'],
+          security: [],
+          summary: 'Вход',
+          requestBody: {
+            required: true,
+            content: {
+              'application/json': {
+                schema: { type: 'object', required: ['username', 'password'], properties: { username: { type: 'string' }, password: { type: 'string' } } },
+              },
+            },
+          },
+          responses: { 200: { description: 'Session token' }, 401: errorResponse('Неверный логин или пароль') },
+        },
+      },
+      '/api/logout': { post: { tags: ['account'], summary: 'Выход', responses: { 200: { description: 'ok' } } } },
+      '/api/me': { get: { tags: ['account'], summary: 'Текущий пользователь', responses: { 200: { description: 'ok' }, 401: errorResponse('Требуется вход') } } },
+      '/api/keys': {
+        get: {
+          tags: ['account'],
+          summary: 'Список ключей пользователя',
+          responses: {
+            200: {
+              description: 'Ключи без секретов + лимиты',
+              content: {
+                'application/json': {
+                  schema: {
+                    type: 'object',
+                    properties: {
+                      ok: { type: 'boolean' },
+                      keys: { type: 'array', items: { $ref: '#/components/schemas/ApiKey' } },
+                      limits: { type: 'object', properties: { hourly: { type: 'integer' }, daily: { type: 'integer' } } },
+                      mode: { type: 'string' },
+                    },
+                  },
+                },
+              },
+            },
+            401: errorResponse('Требуется вход'),
+          },
+        },
+        post: {
+          tags: ['account'],
+          summary: 'Создать ключ',
+          description: 'Секрет возвращается один раз в поле key; в KV хранится только SHA-256 хеш.',
+          requestBody: { content: { 'application/json': { schema: { type: 'object', properties: { name: { type: 'string' } } } } } },
+          responses: {
+            201: { description: 'Ключ создан' },
+            401: errorResponse('Требуется вход'),
+            429: errorResponse('Достигнут лимит активных ключей'),
+          },
+        },
+      },
+      '/api/keys/{id}/revoke': {
+        post: {
+          tags: ['account'],
+          summary: 'Отозвать ключ',
+          parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+          responses: { 200: { description: 'Ключ отозван' }, 404: errorResponse('Ключ не найден') },
+        },
+      },
+      '/api/config': {
+        get: {
+          tags: ['meta'],
+          security: [],
+          summary: 'Публичная конфигурация шлюза',
+          description: 'Режим (upstream-proxy / gemini-fallback / unconfigured), лимиты, список моделей. Секретов не содержит.',
+          responses: { 200: { description: 'ok' } },
+        },
+      },
+      '/api/health': {
+        get: {
+          tags: ['meta'],
+          security: [],
+          summary: 'Статус сервиса',
+          responses: { 200: { description: 'ok' } },
+        },
+      },
+    },
+  };
+}
+
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const path = url.pathname.replace(/\/+$/, '') || '/';
 
     if (request.method === 'OPTIONS') {
-      if (path === '/' || path.startsWith('/v1') || path === '/api/config') {
+      if (path === '/' || path.startsWith('/v1') || path === '/api/config' || path === '/openapi.json') {
         return new Response(null, { status: 204, headers: gwCors() });
       }
       return new Response(null, { status: 204, headers: corsHeaders(request) });
@@ -1952,6 +2257,10 @@ export default {
 
       if (path === '/api/config' && request.method === 'GET') {
         return await handleGatewayConfig(request, env);
+      }
+
+      if ((path === '/openapi.json' || path === '/v1/openapi.json') && request.method === 'GET') {
+        return gwJson(buildOpenApi(env), 200, { 'Cache-Control': 'public, max-age=300' });
       }
 
       if (path === '/v1/models' && (request.method === 'GET' || request.method === 'HEAD')) {

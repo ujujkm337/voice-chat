@@ -80,7 +80,7 @@ server/mock-upstream.mjs — мок OpenAI-совместимого upstream д�
 
 Тот же Worker `voice-chat-api` (тот же маршрут `api.703070.xyz/*`), но к нему добавлены публичные шлюзовые маршруты. Существующие `/api/chat`, `/api/register`, `/api/login`, `/api/logout`, `/api/me`, `/api/state`, `/api/health` и сайт `ai.703070.xyz` работают как раньше.
 
-**Лендинг и кабинет:** `https://api.703070.xyz/` — документация, регистрация/вход, создание и отзыв ключей, лимиты.
+**Лендинг, playground и кабинет:** `https://api.703070.xyz/` — документация, интерактивный playground (стриминг прямо в браузере), регистрация/вход, создание и отзыв ключей с расходом по каждому ключу, лимиты, `openapi.json`.
 
 ### Как выдать ключ пользователю
 
@@ -99,7 +99,8 @@ server/mock-upstream.mjs — мок OpenAI-совместимого upstream д�
 | `POST` | `/api/keys` | создать ключ `{"name":"..."}` → секрет возвращается один раз в `key` |
 | `POST` | `/api/keys/:id/revoke` (или `DELETE /api/keys/:id`) | отозвать ключ, идемпотентно |
 | `GET` | `/api/config` | публичный статус шлюза: режим, лимиты, список моделей |
-| `GET` | `/api/health` | здоровье сервиса + блок `gateway` (режим, лимиты) |
+| `GET` | `/api/health` | здоровье сервиса + блок `gateway` (версия, режим, лимиты) |
+| `GET` | `/openapi.json` (и `/v1/openapi.json`) | OpenAPI 3.1 спецификация всех эндпоинтов (Postman/Insomnia/генераторы SDK) |
 
 ### Шлюзовые эндпоинты (ключ `sk-703070-…`)
 
@@ -122,6 +123,20 @@ curl https://api.703070.xyz/v1/chat/completions \
 ```
 
 Совместимо с OpenAI SDK: достаточно поменять `baseURL` на `https://api.703070.xyz/v1`.
+
+### Playground (проверка ключа в браузере)
+
+На `https://api.703070.xyz/#playground`: вставляешь ключ (можно запомнить в браузере), выбираешь модель из `/v1/models`, пишешь сообщение — страница делает настоящий запрос на `/v1/chat/completions`.
+Поддержаны оба режима: `stream: true` (текст печатается по мере генерации, видно время до первого токена) и `stream: false` (JSON + usage). Ключ, созданный в кабинете, автоматически подставляется в playground; ошибки 401/429/503 показываются человеческим текстом. Запросы из playground считаются в лимите ключа.
+
+### Машинно-читаемая спецификация
+
+`GET /openapi.json` — OpenAPI 3.1: security-схемы (`bearerAuth` для ключей, `sessionAuth` для кабинета), `ChatCompletionRequest`/`ChatCompletion`, `ApiKey`, коды ошибок. Пример:
+
+```bash
+curl -s https://api.703070.xyz/openapi.json | jq '.paths | keys'
+# или импортировать в Postman: Import → Link → https://api.703070.xyz/openapi.json
+```
 
 ### Секреты и переменные Worker
 

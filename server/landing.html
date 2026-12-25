@@ -249,8 +249,52 @@
   .foot-grid a{text-decoration:none;border-bottom:2px solid var(--ink)}
   .foot-grid a:hover{border-bottom-color:var(--accent)}
 
+  /* ---------- playground ---------- */
+  .pg{display:grid;grid-template-columns:.95fr 1.05fr;gap:22px;align-items:start}
+  .pg-controls{border:var(--line);background:var(--paper);padding:20px;box-shadow:var(--shadow-sm)}
+  .pg-row{display:flex;gap:14px;flex-wrap:wrap}
+  .pg-controls select,.pg-controls textarea{
+    width:100%;border:var(--line);background:var(--paper);padding:10px 12px;font-family:var(--mono);
+    font-size:13.5px;color:var(--ink);outline:none;resize:vertical;
+  }
+  .pg-controls select:focus,.pg-controls textarea:focus{background:#fff;box-shadow:3px 3px 0 var(--accent)}
+  .pg-check{
+    display:flex;align-items:center;gap:8px;margin-top:8px;font-family:var(--mono);font-size:11px;
+    letter-spacing:.06em;text-transform:uppercase;color:var(--ink-soft);cursor:pointer;
+  }
+  .pg-check input{width:14px;height:14px;accent-color:var(--accent)}
+  .pg-actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:4px}
+  .pg-out{border:var(--line);background:#12100e;color:#f4efe4;box-shadow:var(--shadow-sm);min-height:320px;display:flex;flex-direction:column}
+  .pg-out-head{
+    display:flex;justify-content:space-between;gap:12px;padding:10px 14px;border-bottom:2px solid #2a2622;
+    font-family:var(--mono);font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:#b9b1a4;
+  }
+  .pg-pre{
+    margin:0;padding:16px;font-size:13px;line-height:1.65;white-space:pre-wrap;word-break:break-word;
+    overflow:auto;flex:1;max-height:460px;color:#f4efe4;
+  }
+  .pg-pre.err{color:#ff8f78}
+  .pg-pre .cursor{color:var(--accent)}
+
+  /* ---------- key usage ---------- */
+  .key-usage{display:flex;align-items:center;gap:10px;margin-top:7px;flex-wrap:wrap}
+  .bar{display:inline-block;width:64px;height:8px;border:2px solid var(--ink);background:var(--paper);position:relative}
+  .bar i{display:block;height:100%;background:var(--accent);width:0}
+  .key-usage .u{font-family:var(--mono);font-size:11px;color:var(--ink-soft);letter-spacing:.02em}
+
+  /* ---------- docs examples ---------- */
+  .doc-grid{display:grid;grid-template-columns:1fr 1fr;gap:22px;margin-top:26px}
+  .doc-col h3{
+    font-family:var(--mono);font-size:11px;letter-spacing:.16em;text-transform:uppercase;
+    color:var(--ink-soft);margin:0 0 10px;font-weight:700;
+  }
+  .doc-col pre{
+    margin:0;border:var(--line);background:#12100e;color:#f4efe4;padding:16px;font-size:12.5px;
+    line-height:1.65;overflow:auto;box-shadow:var(--shadow-sm);
+  }
+
   @media (max-width:960px){
-    .hero-grid,.account-grid{grid-template-columns:1fr}
+    .hero-grid,.account-grid,.pg,.doc-grid{grid-template-columns:1fr}
     .cards{grid-template-columns:1fr}
     .hero{padding:44px 0 36px}
     section.block{padding:40px 0}
@@ -265,6 +309,7 @@
     <a class="brand" href="/"><span class="mark"></span>703070 · gateway</a>
     <nav class="nav">
       <a href="#quickstart">Quickstart</a>
+      <a href="#playground">Playground</a>
       <a href="#endpoints">Endpoints</a>
       <a href="#limits">Лимиты</a>
       <a href="#account">Кабинет</a>
@@ -292,6 +337,7 @@
         </div>
         <div class="hero-actions">
           <a class="btn primary" href="#account">Получить ключ</a>
+          <a class="btn" href="#playground">Playground</a>
           <a class="btn" href="#quickstart">Как подключить</a>
         </div>
         <div class="banner hidden" id="mode-banner">
@@ -417,10 +463,66 @@ while (true) {
     </div>
   </section>
 
-  <section class="block" id="endpoints">
+  <section class="block" id="playground">
     <div class="wrap">
       <div class="sec-head">
         <span class="sec-num">02</span>
+        <h2>Playground</h2>
+        <p>Живая проверка своего ключа: запрос уходит на настоящий <code>/v1/chat/completions</code> этого шлюза и считается в общем лимите ключа.</p>
+      </div>
+
+      <div class="pg">
+        <div class="pg-controls">
+          <div class="field">
+            <label for="pg-key">API-ключ</label>
+            <input id="pg-key" type="password" placeholder="sk-703070-…" autocomplete="off" spellcheck="false">
+            <label class="pg-check"><input type="checkbox" id="pg-remember"> запомнить ключ в этом браузере</label>
+          </div>
+          <div class="pg-row">
+            <div class="field" style="flex:1.6">
+              <label for="pg-model">Модель</label>
+              <input id="pg-model" list="pg-models" placeholder="gemini-3.1-flash-lite" spellcheck="false" autocomplete="off">
+              <datalist id="pg-models"></datalist>
+            </div>
+            <div class="field" style="flex:1">
+              <label for="pg-stream">Режим ответа</label>
+              <select id="pg-stream">
+                <option value="1">stream: true (SSE)</option>
+                <option value="0">stream: false (JSON)</option>
+              </select>
+            </div>
+          </div>
+          <div class="field">
+            <label for="pg-system">system (необязательно)</label>
+            <input id="pg-system" placeholder="Отвечай кратко и по делу" spellcheck="false">
+          </div>
+          <div class="field">
+            <label for="pg-prompt">Сообщение</label>
+            <textarea id="pg-prompt" rows="4" placeholder="Привет! Объясни в двух словах, что такое SSE."></textarea>
+          </div>
+          <div class="pg-actions">
+            <button class="btn primary" id="pg-send" type="button">Отправить</button>
+            <button class="btn" id="pg-stop" type="button" disabled>Стоп</button>
+            <button class="btn" id="pg-clear" type="button">Очистить</button>
+          </div>
+          <p class="msg" id="pg-msg"></p>
+        </div>
+
+        <div class="pg-out">
+          <div class="pg-out-head">
+            <span>response</span>
+            <span id="pg-meta">—</span>
+          </div>
+          <pre class="pg-pre" id="pg-result">Здесь появится ответ модели.</pre>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="block" id="endpoints">
+    <div class="wrap">
+      <div class="sec-head">
+        <span class="sec-num">03</span>
         <h2>Endpoints</h2>
         <p>Авторизация: <code>Authorization: Bearer sk-703070-…</code> (или <code>x-api-key</code>). CORS открыт — можно звать прямо из браузера.</p>
       </div>
@@ -437,8 +539,49 @@ while (true) {
           <tr><td><span class="method post">POST</span></td><td class="mono">/api/keys</td><td>Создать ключ — секрет возвращается один раз</td></tr>
           <tr><td><span class="method post">POST</span></td><td class="mono">/api/keys/:id/revoke</td><td>Отозвать ключ (мгновенно: 401 на следующий запрос)</td></tr>
           <tr><td><span class="method get">GET</span></td><td class="mono">/api/health</td><td>Статус сервиса и режим шлюза</td></tr>
+          <tr><td><span class="method get">GET</span></td><td class="mono">/openapi.json</td><td>OpenAPI 3.1 спецификация (можно импортировать в Postman/Insomnia/OpenAPI-генераторы)</td></tr>
         </tbody>
       </table>
+
+      <div class="doc-grid">
+        <div class="doc-col">
+          <h3>Ответ · stream: false</h3>
+<pre>{
+  "id": "chatcmpl-880d2449c363be446a981bb3",
+  "object": "chat.completion",
+  "created": 1798202605,
+  "model": "gemini-3.1-flash-lite",
+  "choices": [{
+    "index": 0,
+    "message": { "role": "assistant", "content": "Привет!" },
+    "finish_reason": "stop"
+  }],
+  "usage": {
+    "prompt_tokens": 28,
+    "completion_tokens": 36,
+    "total_tokens": 64
+  }
+}</pre>
+        </div>
+        <div class="doc-col">
+          <h3>Ответ · stream: true</h3>
+<pre>data: {"object":"chat.completion.chunk",
+       "choices":[{"index":0,
+         "delta":{"role":"assistant","content":""},
+         "finish_reason":null}]}
+
+data: {"object":"chat.completion.chunk",
+       "choices":[{"index":0,
+         "delta":{"content":"При"},"finish_reason":null}]}
+
+data: {"object":"chat.completion.chunk",
+       "choices":[{"index":0,"delta":{},
+         "finish_reason":"stop"}],
+       "usage":{"total_tokens":64}}
+
+data: [DONE]</pre>
+        </div>
+      </div>
       <p style="font-size:13.5px;color:var(--ink-soft);margin:16px 0 0">
         Ошибки всегда в формате OpenAI: <code>{"error":{"message":"…","type":"…"}}</code> с осмысленным HTTP-кодом
         (401 — нет/неверный/отозванный ключ, 429 — лимит, 503 — не настроен upstream, 502 — сбой провайдера).
@@ -449,7 +592,7 @@ while (true) {
   <section class="block" id="limits">
     <div class="wrap">
       <div class="sec-head">
-        <span class="sec-num">03</span>
+        <span class="sec-num">04</span>
         <h2>Лимиты</h2>
         <p>Считаются по каждому ключу отдельно, хранятся в Cloudflare KV. Значения задаются переменными Worker-а.</p>
       </div>
@@ -476,7 +619,7 @@ while (true) {
   <section class="block" id="account">
     <div class="wrap">
       <div class="sec-head">
-        <span class="sec-num">04</span>
+        <span class="sec-num">05</span>
         <h2>Кабинет</h2>
         <p>Тот же аккаунт, что и на <a href="https://ai.703070.xyz" target="_blank" rel="noreferrer">ai.703070.xyz</a> — регистрация и вход общие.</p>
       </div>
@@ -555,7 +698,7 @@ while (true) {
   <section class="block" id="errors">
     <div class="wrap">
       <div class="sec-head">
-        <span class="sec-num">05</span>
+        <span class="sec-num">06</span>
         <h2>Коды и ошибки</h2>
         <p>Один и тот же JSON-формат на всех путях — SDK OpenAI разбирает его без правок.</p>
       </div>
@@ -577,7 +720,7 @@ while (true) {
 <footer>
   <div class="wrap foot-grid">
     <span>703070 · api gateway v1</span>
-    <span><a href="/api/health">/api/health</a> · <a href="/api/config">/api/config</a> · <a href="https://ai.703070.xyz" target="_blank" rel="noreferrer">ai.703070.xyz</a></span>
+    <span><a href="/openapi.json">openapi.json</a> · <a href="/api/health">/api/health</a> · <a href="/api/config">/api/config</a> · <a href="https://ai.703070.xyz" target="_blank" rel="noreferrer">ai.703070.xyz</a></span>
   </div>
 </footer>
 
@@ -588,7 +731,7 @@ while (true) {
   var TOKEN_KEY = "gw_token";
   var NAME_KEY = "gw_user";
   var mode = "login";
-  var state = { user: null, keys: [], limits: { hourly: 60, daily: 500 } };
+  var state = { user: null, keys: [], limits: { hourly: 60, daily: 500 }, models: [] };
 
   var $ = function (id) { return document.getElementById(id); };
   var baseUrl = (location.protocol === "http:" || location.protocol === "https:") && /703070\.xyz$/.test(location.hostname)
@@ -698,7 +841,16 @@ while (true) {
       $("usage-day-limit").textContent = cfg.limits.daily;
     }
     if (cfg.models && cfg.models.length) {
+      state.models = cfg.models;
       $("models-hint").textContent = "models: " + cfg.models.slice(0, 3).join(", ");
+      var list = $("pg-models");
+      list.innerHTML = "";
+      cfg.models.slice(0, 40).forEach(function (id) {
+        var option = document.createElement("option");
+        option.value = id;
+        list.appendChild(option);
+      });
+      if (!$("pg-model").value) $("pg-model").value = cfg.models[0];
     }
   });
 
@@ -809,6 +961,34 @@ while (true) {
       main.appendChild(name);
       main.appendChild(meta);
 
+      if (!key.revoked) {
+        var usage = key.usage || { hour: 0, day: 0 };
+        var usageRow = document.createElement("div");
+        usageRow.className = "key-usage";
+
+        var hourBar = document.createElement("span");
+        hourBar.className = "bar";
+        var hourFill = document.createElement("i");
+        hourFill.style.width = Math.min(100, Math.round(((usage.hour || 0) / state.limits.hourly) * 100)) + "%";
+        hourBar.appendChild(hourFill);
+
+        var dayBar = document.createElement("span");
+        dayBar.className = "bar";
+        var dayFill = document.createElement("i");
+        dayFill.style.width = Math.min(100, Math.round(((usage.day || 0) / state.limits.daily) * 100)) + "%";
+        dayBar.appendChild(dayFill);
+
+        var usageText = document.createElement("span");
+        usageText.className = "u";
+        usageText.textContent =
+          (usage.hour || 0) + "/" + state.limits.hourly + " ч · " + (usage.day || 0) + "/" + state.limits.daily + " сут";
+
+        usageRow.appendChild(hourBar);
+        usageRow.appendChild(dayBar);
+        usageRow.appendChild(usageText);
+        main.appendChild(usageRow);
+      }
+
       var tag = document.createElement("span");
       tag.className = "tag " + (key.revoked ? "off" : "on");
       tag.textContent = key.revoked ? "отозван" : "активен";
@@ -890,6 +1070,8 @@ while (true) {
       }
       setMsg($("keys-msg"), "Ключ создан. Скопируй его сейчас.", "ok");
       $("key-name").value = "";
+      $("pg-key").value = res.data.key;
+      setMsg($("pg-msg"), "Ключ подставлен в playground — можно сразу проверить запрос.", "ok");
       $("secret-value").textContent = res.data.key;
       $("secret-note").textContent = (res.data.notice || "Показывается один раз.") + " Base URL: " + baseUrl;
       $("secret-box").classList.remove("hidden");
@@ -907,6 +1089,173 @@ while (true) {
   $("hide-secret").addEventListener("click", function () {
     $("secret-box").classList.add("hidden");
     $("secret-value").textContent = "";
+  });
+
+  // ---------------------------------------------------------------- playground
+  var PLAY_KEY = "gw_play_key";
+  var pgController = null;
+  var pgStart = 0;
+  var pgFirstToken = 0;
+
+  var savedPlayKey = localStorage.getItem(PLAY_KEY);
+  if (savedPlayKey) {
+    $("pg-key").value = savedPlayKey;
+    $("pg-remember").checked = true;
+  }
+
+  function pgReset() {
+    $("pg-result").textContent = "";
+    $("pg-result").className = "pg-pre";
+    $("pg-meta").textContent = "…";
+  }
+
+  function pgMeta(text) {
+    $("pg-meta").textContent = text;
+  }
+
+  function pgStop() {
+    if (pgController) {
+      try { pgController.abort(); } catch (e) {}
+      pgController = null;
+    }
+    $("pg-send").disabled = false;
+    $("pg-stop").disabled = true;
+  }
+
+  $("pg-clear").addEventListener("click", function () {
+    pgReset();
+    $("pg-meta").textContent = "—";
+    $("pg-result").textContent = "Здесь появится ответ модели.";
+    setMsg($("pg-msg"), "");
+  });
+
+  $("pg-stop").addEventListener("click", pgStop);
+
+  $("pg-send").addEventListener("click", function () {
+    var key = $("pg-key").value.trim();
+    var prompt = $("pg-prompt").value.trim();
+    if (!key) {
+      setMsg($("pg-msg"), "Вставь ключ sk-703070-… — создать можно в кабинете ниже.", "err");
+      document.getElementById("account").scrollIntoView({ behavior: "smooth", block: "start" });
+      return;
+    }
+    if (!prompt) {
+      setMsg($("pg-msg"), "Напиши сообщение для модели.", "err");
+      return;
+    }
+
+    if ($("pg-remember").checked) localStorage.setItem(PLAY_KEY, key);
+    else localStorage.removeItem(PLAY_KEY);
+
+    var model = $("pg-model").value.trim() || (state.models && state.models[0]) || "gemini-3.1-flash-lite";
+    var stream = $("pg-stream").value === "1";
+    var messages = [];
+    var system = $("pg-system").value.trim();
+    if (system) messages.push({ role: "system", content: system });
+    messages.push({ role: "user", content: prompt });
+
+    setMsg($("pg-msg"), "");
+    pgReset();
+    pgMeta(stream ? "stream · ждём первый токен…" : "запрос…");
+    $("pg-send").disabled = true;
+    $("pg-stop").disabled = false;
+
+    pgController = ("AbortController" in window) ? new AbortController() : null;
+    pgStart = Date.now();
+    pgFirstToken = 0;
+
+    fetch(baseUrl + "/chat/completions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer " + key },
+      body: JSON.stringify({ model: model, messages: messages, stream: stream }),
+      signal: pgController ? pgController.signal : undefined,
+    })
+      .then(function (resp) {
+        var type = resp.headers.get("Content-Type") || "";
+        if (!resp.ok) {
+          return resp.text().then(function (body) {
+            var message = body;
+            try {
+              var parsed = JSON.parse(body);
+              if (parsed && parsed.error) {
+                message = (parsed.error.message || "") + (parsed.error.code ? " [" + parsed.error.code + "]" : "");
+              }
+            } catch (e) {}
+            $("pg-result").className = "pg-pre err";
+            $("pg-result").textContent = message || ("HTTP " + resp.status);
+            pgMeta("HTTP " + resp.status + " · " + (Date.now() - pgStart) + " ms");
+            setMsg($("pg-msg"), "Запрос отклонён: HTTP " + resp.status + ".", "err");
+            pgStop();
+          });
+        }
+
+        if (stream && type.indexOf("event-stream") >= 0) {
+          var out = $("pg-result");
+          out.textContent = "";
+          var reader = resp.body.getReader();
+          var decoder = new TextDecoder();
+          var buffer = "";
+          var text = "";
+          return (function pump() {
+            return reader.read().then(function (chunk) {
+              if (chunk.done) {
+                pgMeta("stream · всего " + (Date.now() - pgStart) + " ms · " + text.length + " симв.");
+                pgStop();
+                return;
+              }
+              buffer += decoder.decode(chunk.value, { stream: true });
+              var index;
+              while ((index = buffer.indexOf("\n")) >= 0) {
+                var line = buffer.slice(0, index).replace(/\r$/, "");
+                buffer = buffer.slice(index + 1);
+                if (line.indexOf("data:") !== 0) continue;
+                var payload = line.slice(5).trim();
+                if (!payload || payload === "[DONE]") continue;
+                var data;
+                try { data = JSON.parse(payload); } catch (e) { continue; }
+                if (data.error && data.error.message) {
+                  $("pg-result").className = "pg-pre err";
+                  out.textContent += "\n" + data.error.message;
+                  continue;
+                }
+                var choice = data.choices && data.choices[0];
+                var delta = choice && choice.delta && choice.delta.content;
+                if (choice && choice.finish_reason) pgMeta("stream · finish: " + choice.finish_reason);
+                if (delta) {
+                  if (!pgFirstToken) {
+                    pgFirstToken = Date.now() - pgStart;
+                    pgMeta("stream · первый токен " + pgFirstToken + " ms");
+                  }
+                  text += delta;
+                  out.textContent = text;
+                  out.scrollTop = out.scrollHeight;
+                }
+              }
+              return pump();
+            });
+          })();
+        }
+
+        return resp.json().then(function (data) {
+          var choice = data && data.choices && data.choices[0];
+          var content = (choice && choice.message && choice.message.content) || "";
+          $("pg-result").textContent = content || JSON.stringify(data, null, 2);
+          var usage = data && data.usage ? " · tokens " + data.usage.prompt_tokens + "→" + data.usage.completion_tokens : "";
+          pgMeta("JSON · " + data.model + " · " + (Date.now() - pgStart) + " ms" + usage);
+          pgStop();
+        });
+      })
+      .catch(function (err) {
+        if (err && err.name === "AbortError") {
+          setMsg($("pg-msg"), "Запрос остановлен.", "");
+          pgMeta("aborted");
+          return;
+        }
+        $("pg-result").className = "pg-pre err";
+        $("pg-result").textContent = "Сетевая ошибка: " + (err && err.message ? err.message : "unknown");
+        setMsg($("pg-msg"), "Не удалось выполнить запрос (сеть или CORS).", "err");
+        pgStop();
+      });
   });
 
   if (localStorage.getItem(TOKEN_KEY)) bootUser();
