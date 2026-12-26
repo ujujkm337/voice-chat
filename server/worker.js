@@ -2235,6 +2235,528 @@ function buildOpenApi(env) {
   };
 }
 
+// ===========================================================================
+// 703070-agent: device-code login for the terminal CLI, agent gateway key,
+// /agent page and one-line installers. Additive only: no existing routes,
+// handlers or KV keys are changed (agent keys live under agent:* prefixes).
+// ===========================================================================
+const AGENT_DEVICE_TTL_SECONDS = 600;
+const AGENT_TOKEN_TTL_SECONDS = 60 * 60 * 24 * 30; // 30 days, matches sessions
+const AGENT_INSTALL_SH_B64 = "IyEvYmluL3NoCiMgNzAzMDcwIGFnZW50IGluc3RhbGxlciBmb3IgTGludXggLyBtYWNPUwojICAgY3VybCAtZnNTTCBodHRwczovL2FwaS43MDMwNzAueHl6L2FnZW50L2luc3RhbGwuc2ggfCBzaApzZXQgLWV1CgpBUFA9IjcwMzA3MCIKUkVMRUFTRV9CQVNFPSIke0FHRU5UX1JFTEVBU0VfQkFTRV9VUkw6LWh0dHBzOi8vZ2l0aHViLmNvbS91anVqa20zMzcvNzAzMDcwLWFnZW50L3JlbGVhc2VzL2xhdGVzdC9kb3dubG9hZH0iCklOU1RBTExfRElSPSIke0FHRU5UX0lOU1RBTExfRElSOi0kSE9NRS8ubG9jYWwvYmlufSIKCmZhaWwoKSB7IGVjaG8gImVycm9yOiAkKiIgPiYyOyBleGl0IDE7IH0KCmNvbW1hbmQgLXYgY3VybCA+L2Rldi9udWxsIDI+JjEgfHwgZmFpbCAiY3VybCBpcyByZXF1aXJlZCIKY29tbWFuZCAtdiB1bmFtZSA+L2Rldi9udWxsIDI+JjEgfHwgZmFpbCAidW5hbWUgaXMgcmVxdWlyZWQiCgpPU19SQVc9JCh1bmFtZSAtcyB8IHRyICdbOnVwcGVyOl0nICdbOmxvd2VyOl0nKQpBUkNIX1JBVz0kKHVuYW1lIC1tKQoKY2FzZSAiJE9TX1JBVyIgaW4KICBsaW51eCopICAgT1M9ImxpbnV4IiA7OwogIGRhcndpbiopICBPUz0iZGFyd2luIiA7OwogICopIGZhaWwgInVuc3VwcG9ydGVkIE9TOiAkT1NfUkFXICh1c2UgaW5zdGFsbC5wczEgb24gV2luZG93cykiIDs7CmVzYWMKCmNhc2UgIiRBUkNIX1JBVyIgaW4KICB4ODZfNjR8YW1kNjQpIEFSQ0g9ImFtZDY0IiA7OwogIGFhcmNoNjR8YXJtNjQpIEFSQ0g9ImFybTY0IiA7OwogICopIGZhaWwgInVuc3VwcG9ydGVkIGFyY2hpdGVjdHVyZTogJEFSQ0hfUkFXIiA7Owplc2FjCgpCSU5fTkFNRT0iJHtBUFB9XyR7T1N9XyR7QVJDSH0iCgpUTVBESVJfSU5TVEFMTD0kKG1rdGVtcCAtZCkKdHJhcCAncm0gLXJmICIkVE1QRElSX0lOU1RBTEwiJyBFWElUIElOVCBURVJNCgpET1dOTE9BRF9VUkw9IiRSRUxFQVNFX0JBU0UvJEJJTl9OQU1FIgpDSEVDS1NVTVNfVVJMPSIkUkVMRUFTRV9CQVNFL2NoZWNrc3Vtcy50eHQiCgpCSU5fVE1QPSIkVE1QRElSX0lOU1RBTEwvJEFQUCIKZWNobyAiRG93bmxvYWRpbmcgJERPV05MT0FEX1VSTCAuLi4iCmlmIFsgLW4gIiR7QUdFTlRfQklOQVJZX1VSTDotfSIgXTsgdGhlbgogIERPV05MT0FEX1VSTD0iJEFHRU5UX0JJTkFSWV9VUkwiCiAgZWNobyAiRG93bmxvYWRpbmcgJERPV05MT0FEX1VSTCAuLi4iCmZpCmN1cmwgLWZzU0wgIiRET1dOTE9BRF9VUkwiIC1vICIkQklOX1RNUCIKY2htb2QgK3ggIiRCSU5fVE1QIgoKRVhQRUNURURfU0hBPSIiCmlmIGN1cmwgLWZzU0wgIiRDSEVDS1NVTVNfVVJMIiAtbyAiJFRNUERJUl9JTlNUQUxML2NoZWNrc3Vtcy50eHQiIDI+L2Rldi9udWxsOyB0aGVuCiAgRVhQRUNURURfU0hBPSQoYXdrIC12IGI9IiRCSU5fTkFNRSIgJyQyPT1iIHx8ICQyPT0iKiIgYiB7cHJpbnQgJDE7IGV4aXR9JyAiJFRNUERJUl9JTlNUQUxML2NoZWNrc3Vtcy50eHQiIHx8IHRydWUpCmZpCgppZiBbIC1uICIke0VYUEVDVEVEX1NIQTotfSIgXSAmJiBbICIkRVhQRUNURURfU0hBIiAhPSAibnVsbCIgXTsgdGhlbgogIGlmIGNvbW1hbmQgLXYgc2hhMjU2c3VtID4vZGV2L251bGwgMj4mMTsgdGhlbgogICAgQUNUVUFMX1NIQT0kKHNoYTI1NnN1bSAiJEJJTl9UTVAiIHwgYXdrICd7cHJpbnQgJDF9JykKICBlbGlmIGNvbW1hbmQgLXYgc2hhc3VtID4vZGV2L251bGwgMj4mMTsgdGhlbgogICAgQUNUVUFMX1NIQT0kKHNoYXN1bSAtYSAyNTYgIiRCSU5fVE1QIiB8IGF3ayAne3ByaW50ICQxfScpCiAgZWxzZQogICAgZWNobyAid2FybmluZzogbm8gc2hhMjU2c3VtL3NoYXN1bSBmb3VuZCwgc2tpcHBpbmcgY2hlY2tzdW0gdmVyaWZpY2F0aW9uIiA+JjIKICAgIEFDVFVBTF9TSEE9IiRFWFBFQ1RFRF9TSEEiCiAgZmkKICBbICIkQUNUVUFMX1NIQSIgPSAiJEVYUEVDVEVEX1NIQSIgXSB8fCBmYWlsICJjaGVja3N1bSBtaXNtYXRjaCAoZ290ICRBQ1RVQUxfU0hBLCB3YW50ICRFWFBFQ1RFRF9TSEEpIgogIGVjaG8gIkNoZWNrc3VtIE9LIgpmaQoKbWtkaXIgLXAgIiRJTlNUQUxMX0RJUiIKbXYgIiRCSU5fVE1QIiAiJElOU1RBTExfRElSLyRBUFAiCmxuIC1zZiAiJElOU1RBTExfRElSLyRBUFAiICIkSU5TVEFMTF9ESVIvYWdlbnQiCmNobW9kICt4ICIkSU5TVEFMTF9ESVIvJEFQUCIKZWNobyAiSW5zdGFsbGVkOiAkSU5TVEFMTF9ESVIvJEFQUCIKCiMgUEFUSDogYXBwZW5kIHRvIGEgc2hlbGwgcmMgZmlsZSBpZiB0aGUgaW5zdGFsbCBkaXIgaXMgbm90IGFscmVhZHkgb24gUEFUSC4KY2FzZSAiOiRQQVRIOiIgaW4KICAqIjokSU5TVEFMTF9ESVI6IiopIDs7CiAgKikKICAgIFRBUkdFVF9SQz0iIgogICAgIyBac2ggaWYgdGhhdCdzIHRoZSB1c2VyJ3Mgc2hlbGwgb3IgcmMgZXhpc3RzOyBvdGhlcndpc2UgLnByb2ZpbGUuCiAgICBpZiBbIC1uICIke1pTSF9WRVJTSU9OOi19IiBdIHx8IFsgLWYgIiRIT01FLy56c2hyYyIgXTsgdGhlbgogICAgICBUQVJHRVRfUkM9IiRIT01FLy56c2hyYyIKICAgIGVsc2UKICAgICAgVEFSR0VUX1JDPSIkSE9NRS8ucHJvZmlsZSIKICAgIGZpCiAgICBpZiBbIC1mICIkVEFSR0VUX1JDIiBdICYmIGdyZXAgLXEgIiRJTlNUQUxMX0RJUiIgIiRUQVJHRVRfUkMiIDI+L2Rldi9udWxsOyB0aGVuCiAgICAgIDoKICAgIGVsc2UKICAgICAgcHJpbnRmICdcbiMgNzAzMDcwIGFnZW50XG5jYXNlICI6JFBBVEg6IiBpbiAqIjolczoiKikgOzsgKikgZXhwb3J0IFBBVEg9IiVzOiRQQVRIIiA7OyBlc2FjXG4nICIkSU5TVEFMTF9ESVIiICIkSU5TVEFMTF9ESVIiID4+ICIkVEFSR0VUX1JDIgogICAgICBlY2hvICJBZGRlZCAkSU5TVEFMTF9ESVIgdG8gUEFUSCBpbiAkVEFSR0VUX1JDIgogICAgZmkKICAgIGVjaG8gIk5vdGU6IG9wZW4gYSBuZXcgdGVybWluYWwgKG9yIHJ1bjogZXhwb3J0IFBBVEg9XCIkSU5TVEFMTF9ESVI6XCRQQVRIXCIpIHRvIHVzZSB0aGUgY29tbWFuZCBpbW1lZGlhdGVseS4iCiAgICA7Owplc2FjCgppZiAiJElOU1RBTExfRElSLyRBUFAiIHZlcnNpb24gPi9kZXYvbnVsbCAyPiYxOyB0aGVuCiAgIiRJTlNUQUxMX0RJUi8kQVBQIiB2ZXJzaW9uCmVsc2UKICBlY2hvICJ3YXJuaW5nOiBpbnN0YWxsZWQgYmluYXJ5IGRpZCBub3QgcnVuIHRoZSB2ZXJzaW9uIGNoZWNrIiA+JjIKZmkKCmVjaG8gIiIKZWNobyAiRG9uZS4gU3RhcnQgNzAzMDcwIHdpdGg6IgplY2hvICIgICRBUFAiCmVjaG8gIkZpcnN0IHJ1biB3aWxsIGFzayB5b3UgdG8gbG9nIGluIHZpYSB0aGUgYnJvd3NlciAoZGV2aWNlIGNvZGUpLiIK";
+const AGENT_INSTALL_PS1_B64 = "IyA3MDMwNzAgYWdlbnQgaW5zdGFsbGVyIGZvciBXaW5kb3dzIChQb3dlclNoZWxsKQojICAgcG93ZXJzaGVsbCAtTm9Qcm9maWxlIC1FeGVjdXRpb25Qb2xpY3kgQnlwYXNzIC1jICJpcm0gaHR0cHM6Ly9hcGkuNzAzMDcwLnh5ei9hZ2VudC9pbnN0YWxsLnBzMSB8IGlleCIKJEVycm9yQWN0aW9uUHJlZmVyZW5jZSA9ICJTdG9wIgoKJEFwcCA9ICI3MDMwNzAiCiRSZXBvQmFzZSA9ICJodHRwczovL2dpdGh1Yi5jb20vdWp1amttMzM3LzcwMzA3MC1hZ2VudC9yZWxlYXNlcy9sYXRlc3QvZG93bmxvYWQiCiRJbnN0YWxsRGlyID0gaWYgKCRlbnY6QUdFTlRfSU5TVEFMTF9ESVIpIHsgJGVudjpBR0VOVF9JTlNUQUxMX0RJUiB9IGVsc2UgeyBKb2luLVBhdGggJGVudjpMT0NBTEFQUERBVEEgIjcwMzA3MFxiaW4iIH0KCiMgQXJjaGl0ZWN0dXJlOiBwcmVmZXIgYW1kNjQgYnVpbGRzOyBhcm02NCBXaW5kb3dzIGlzIHJhcmUgZm9yIHRoaXMgdG9vbC4KJEFyY2ggPSAiYW1kNjQiCmlmICgkZW52OlBST0NFU1NPUl9BUkNISVRFQ1RVUkUgLW1hdGNoICJBUk02NCIpIHsgJEFyY2ggPSAiYW1kNjQiIH0gIyB4NjQgYnVpbGQgcnVucyB1bmRlciBBUk02NCBlbXVsYXRpb247IG5vIG5hdGl2ZSBhcm02NCBXaW5kb3dzIGJ1aWxkCiRCaW5OYW1lID0gIiR7QXBwfV93aW5kb3dzXyR7QXJjaH0uZXhlIgoKJFRtcCA9IEpvaW4tUGF0aCAkZW52OlRFTVAgIjcwMzA3MC1pbnN0YWxsIgpOZXctSXRlbSAtSXRlbVR5cGUgRGlyZWN0b3J5IC1Gb3JjZSAtUGF0aCAkVG1wIHwgT3V0LU51bGwKCnRyeSB7CiAgICBpZiAoJGVudjpBR0VOVF9CSU5BUllfVVJMKSB7CiAgICAgICAgJERvd25sb2FkVXJsID0gJGVudjpBR0VOVF9CSU5BUllfVVJMCiAgICAgICAgJEV4cGVjdGVkU2hhID0gJG51bGwKICAgIH0gZWxzZSB7CiAgICAgICAgJERvd25sb2FkVXJsID0gIiRSZXBvQmFzZS8kQmluTmFtZSIKICAgICAgICAkRXhwZWN0ZWRTaGEgPSAkbnVsbAogICAgICAgIHRyeSB7CiAgICAgICAgICAgICRTdW1zID0gKEludm9rZS1XZWJSZXF1ZXN0IC1VcmkgIiRSZXBvQmFzZS9jaGVja3N1bXMudHh0IiAtVXNlQmFzaWNQYXJzaW5nKS5Db250ZW50IC1zcGxpdCAiYG4iCiAgICAgICAgICAgIGZvcmVhY2ggKCRsaW5lIGluICRTdW1zKSB7CiAgICAgICAgICAgICAgICAkcGFydHMgPSAkbGluZS5UcmltKCkgLXNwbGl0ICdccysnCiAgICAgICAgICAgICAgICBpZiAoJHBhcnRzLkNvdW50IC1nZSAyIC1hbmQgKCRwYXJ0c1sxXS5UcmltU3RhcnQoJyonKSAtZXEgJEJpbk5hbWUpKSB7ICRFeHBlY3RlZFNoYSA9ICRwYXJ0c1swXTsgYnJlYWsgfQogICAgICAgICAgICB9CiAgICAgICAgfSBjYXRjaCB7IFdyaXRlLUhvc3QgIndhcm5pbmc6IGNvdWxkIG5vdCBkb3dubG9hZCBjaGVja3N1bXMudHh0IiB9CiAgICB9CgogICAgTmV3LUl0ZW0gLUl0ZW1UeXBlIERpcmVjdG9yeSAtRm9yY2UgLVBhdGggJEluc3RhbGxEaXIgfCBPdXQtTnVsbAogICAgJERlc3QgPSBKb2luLVBhdGggJEluc3RhbGxEaXIgIiRBcHAuZXhlIgogICAgV3JpdGUtSG9zdCAiRG93bmxvYWRpbmcgJERvd25sb2FkVXJsIC4uLiIKICAgIEludm9rZS1XZWJSZXF1ZXN0IC1VcmkgJERvd25sb2FkVXJsIC1PdXRGaWxlICREZXN0IC1Vc2VCYXNpY1BhcnNpbmcKCiAgICBpZiAoJEV4cGVjdGVkU2hhKSB7CiAgICAgICAgJEFjdHVhbFNoYSA9IChHZXQtRmlsZUhhc2ggLVBhdGggJERlc3QgLUFsZ29yaXRobSBTSEEyNTYpLkhhc2guVG9Mb3dlckludmFyaWFudCgpCiAgICAgICAgaWYgKCRBY3R1YWxTaGEgLW5lICRFeHBlY3RlZFNoYS5Ub0xvd2VySW52YXJpYW50KCkpIHsKICAgICAgICAgICAgUmVtb3ZlLUl0ZW0gJERlc3QgLUZvcmNlIC1FcnJvckFjdGlvbiBTaWxlbnRseUNvbnRpbnVlCiAgICAgICAgICAgIHRocm93ICJDaGVja3N1bSBtaXNtYXRjaCAoZ290ICRBY3R1YWxTaGEsIHdhbnQgJEV4cGVjdGVkU2hhKSIKICAgICAgICB9CiAgICAgICAgV3JpdGUtSG9zdCAiQ2hlY2tzdW0gT0siCiAgICB9CgogICAgIyBBZGQgaW5zdGFsbCBkaXIgdG8gdGhlIHVzZXIgUEFUSCBpZiBtaXNzaW5nLgogICAgJFVzZXJQYXRoID0gW0Vudmlyb25tZW50XTo6R2V0RW52aXJvbm1lbnRWYXJpYWJsZSgiUGF0aCIsICJVc2VyIikKICAgICRQYXJ0cyA9IEAoKQogICAgaWYgKCRVc2VyUGF0aCkgeyAkUGFydHMgPSAkVXNlclBhdGggLXNwbGl0ICI7IiB9CiAgICBpZiAoJFBhcnRzIC1ub3Rjb250YWlucyAkSW5zdGFsbERpcikgewogICAgICAgICROZXdQYXRoID0gKEAoJFBhcnRzKSArICRJbnN0YWxsRGlyKSAtam9pbiAiOyIKICAgICAgICBbRW52aXJvbm1lbnRdOjpTZXRFbnZpcm9ubWVudFZhcmlhYmxlKCJQYXRoIiwgJE5ld1BhdGgsICJVc2VyIikKICAgICAgICBXcml0ZS1Ib3N0ICJBZGRlZCAkSW5zdGFsbERpciB0byB5b3VyIHVzZXIgUEFUSCAob3BlbiBhIG5ldyB0ZXJtaW5hbCB0byBwaWNrIGl0IHVwKS4iCiAgICB9CgogICAgQ29weS1JdGVtIC1QYXRoICREZXN0IC1EZXN0aW5hdGlvbiAoSm9pbi1QYXRoICRJbnN0YWxsRGlyICJhZ2VudC5leGUiKSAtRm9yY2UKICAgICYgJERlc3QgdmVyc2lvbgoKICAgIFdyaXRlLUhvc3QgIiIKICAgIFdyaXRlLUhvc3QgIkRvbmUuIFN0YXJ0IDcwMzA3MCB3aXRoOiIKICAgIFdyaXRlLUhvc3QgIiAgNzAzMDcwIgogICAgV3JpdGUtSG9zdCAiRmlyc3QgcnVuIHdpbGwgYXNrIHlvdSB0byBsb2cgaW4gdmlhIHRoZSBicm93c2VyIChkZXZpY2UgY29kZSkuIgp9CmZpbmFsbHkgewogICAgUmVtb3ZlLUl0ZW0gJFRtcCAtUmVjdXJzZSAtRm9yY2UgLUVycm9yQWN0aW9uIFNpbGVudGx5Q29udGludWUKfQo=";
+const AGENT_INSTALL_CMD_B64 = "QGVjaG8gb2ZmDQpyZW0gNzAzMDcwIGFnZW50IGluc3RhbGxlciBzaGltIGZvciBjbWQuZXhlIC0gcnVucyB0aGUgUG93ZXJTaGVsbCBpbnN0YWxsZXIuDQpwb3dlcnNoZWxsIC1Ob1Byb2ZpbGUgLUV4ZWN1dGlvblBvbGljeSBCeXBhc3MgLWMgImlybSBodHRwczovL2FwaS43MDMwNzAueHl6L2FnZW50L2luc3RhbGwucHMxIHwgaWV4Ig0K";
+
+function agentDecodeB64(b64) {
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+  return new TextDecoder().decode(bytes);
+}
+
+function agentNormalizeCode(code) {
+  return String(code || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+}
+
+function agentDisplayCode(code) {
+  const c = agentNormalizeCode(code);
+  return c.length === 8 ? `${c.slice(0, 4)}-${c.slice(4)}` : c;
+}
+
+function agentMakeCode() {
+  const alphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+  const bytes = crypto.getRandomValues(new Uint8Array(8));
+  let code = "";
+  for (const b of bytes) code += alphabet[b % alphabet.length];
+  return agentDisplayCode(code);
+}
+
+function agentEscapeHtml(value) {
+  return String(value ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
+
+async function agentRateLimited(env, request, bucket, limit) {
+  try {
+    const ip = request.headers.get("cf-connecting-ip") || request.headers.get("x-forwarded-for") || "unknown";
+    const key = `agent:rl:${bucket}:${ip}`;
+    const current = Number.parseInt((await env.KV.get(key)) || "0", 10) || 0;
+    if (current >= limit) return true;
+    await env.KV.put(key, String(current + 1), { expirationTtl: 70 });
+    return false;
+  } catch {
+    return false; // rate limiting is best-effort
+  }
+}
+
+// Device token first, then the regular cabinet session token.
+async function agentAuth(request, env) {
+  const header = request.headers.get("Authorization") || "";
+  const match = header.match(/^Bearer\s+(.+)$/i);
+  if (match) {
+    const token = match[1].trim();
+    try {
+      const raw = await env.KV.get(`agent:token:${token}`);
+      if (raw) {
+        const rec = JSON.parse(raw);
+        if (rec && rec.username) return { username: rec.username, token, device: true };
+      }
+    } catch {
+      // fall through to session auth
+    }
+  }
+  const session = await getAuth(request, env);
+  if (session) return { username: session.username, token: session.token, device: false };
+  return null;
+}
+
+async function agentDisplayUsername(env, username) {
+  try {
+    const raw = await env.KV.get(`user:${username}`);
+    if (raw) {
+      const rec = JSON.parse(raw);
+      if (rec && rec.username) return rec.username;
+    }
+  } catch {
+    // keep the KV key
+  }
+  return username;
+}
+
+async function agentGetDevice(env, code) {
+  const normalized = agentNormalizeCode(code);
+  if (!normalized) return null;
+  try {
+    const raw = await env.KV.get(`agent:device:${normalized}`);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+async function agentSaveDevice(env, rec) {
+  const remaining = Math.max(60, Math.floor((Number(rec.expiresAt) - Date.now()) / 1000));
+  await env.KV.put(`agent:device:${agentNormalizeCode(rec.code)}`, JSON.stringify(rec), {
+    expirationTtl: Math.min(remaining, AGENT_DEVICE_TTL_SECONDS),
+  });
+}
+
+async function handleAgentDeviceStart(request, env) {
+  if (await agentRateLimited(env, request, "device-start", 10)) {
+    return json({ ok: false, status: "rate_limited", error: "Слишком много попыток входа. Подожди минуту." }, 429, request);
+  }
+  const body = (await readJson(request)) || {};
+  const code = agentMakeCode();
+  const now = Date.now();
+  const rec = {
+    code,
+    status: "pending",
+    username: null,
+    platform: typeof body.platform === "string" ? body.platform.slice(0, 80) : "",
+    createdAt: now,
+    expiresAt: now + AGENT_DEVICE_TTL_SECONDS * 1000,
+    approvedAt: null,
+    consumedAt: null,
+  };
+  await agentSaveDevice(env, rec);
+  const origin = new URL(request.url).origin;
+  return json(
+    {
+      ok: true,
+      code,
+      user_code: code,
+      device_code: code,
+      verification_url: `${origin}/agent?code=${encodeURIComponent(code)}`,
+      verification_uri: `${origin}/agent`,
+      expires_in: AGENT_DEVICE_TTL_SECONDS,
+      interval: 3,
+    },
+    200,
+    request
+  );
+}
+
+async function handleAgentDeviceStatus(request, env, code) {
+  const rec = await agentGetDevice(env, code);
+  if (!rec) return json({ ok: false, status: "expired", error: "Код не найден или истёк." }, 404, request);
+  if (Date.now() > Number(rec.expiresAt) && rec.status === "pending") {
+    return json({ ok: true, status: "expired", code: agentDisplayCode(rec.code) }, 200, request);
+  }
+  return json(
+    {
+      ok: true,
+      status: rec.status,
+      code: agentDisplayCode(rec.code),
+      username: rec.username ? await agentDisplayUsername(env, rec.username) : undefined,
+      expires_at: new Date(Number(rec.expiresAt)).toISOString(),
+    },
+    200,
+    request
+  );
+}
+
+async function handleAgentDeviceApprove(request, env, code) {
+  const auth = await getAuth(request, env); // cabinet session only
+  if (!auth) return error("Сначала войди в аккаунт на этой странице.", 401, request);
+  const rec = await agentGetDevice(env, code);
+  if (!rec) return error("Код не найден или истёк. Запусти 703070 login ещё раз.", 404, request);
+  if (rec.consumedAt) return error("Этот код уже использован. Запусти 703070 login ещё раз.", 409, request);
+  if (rec.status === "approved") {
+    return json({ ok: true, status: "approved", user: { username: await agentDisplayUsername(env, rec.username) } }, 200, request);
+  }
+  if (rec.status !== "pending" || Date.now() > Number(rec.expiresAt)) {
+    return error("Код истёк. Запусти 703070 login ещё раз.", 410, request);
+  }
+  rec.status = "approved";
+  rec.username = auth.username;
+  rec.approvedAt = Date.now();
+  await agentSaveDevice(env, rec);
+  return json({ ok: true, status: "approved", user: { username: await agentDisplayUsername(env, auth.username) } }, 200, request);
+}
+
+// First poll after approval mints the device token; it is returned exactly once.
+async function handleAgentDevicePoll(request, env, code) {
+  const rec = await agentGetDevice(env, code);
+  if (!rec) return json({ ok: true, status: "expired" }, 200, request);
+  if (rec.status === "pending") {
+    if (Date.now() > Number(rec.expiresAt)) return json({ ok: true, status: "expired" }, 200, request);
+    return json({ ok: true, status: "pending" }, 202, request);
+  }
+  if (rec.status !== "approved") return json({ ok: true, status: "expired" }, 200, request);
+  if (rec.consumedAt) return json({ ok: true, status: "expired", error: "Код уже использован." }, 200, request);
+
+  const token = randomToken(32);
+  await env.KV.put(
+    `agent:token:${token}`,
+    JSON.stringify({ username: rec.username, createdAt: Date.now(), code: agentDisplayCode(rec.code) }),
+    { expirationTtl: AGENT_TOKEN_TTL_SECONDS }
+  );
+  rec.consumedAt = Date.now();
+  await agentSaveDevice(env, rec);
+  return json(
+    {
+      ok: true,
+      status: "approved",
+      token,
+      access_token: token,
+      token_type: "Bearer",
+      user: { username: await agentDisplayUsername(env, rec.username) },
+    },
+    200,
+    request
+  );
+}
+
+// --- per-codebase key index helpers (replaced in the repo variant) ---
+async function agentListKeys(env, username) {
+  return readKeyIndex(env, username);
+}
+async function agentSaveKeys(env, username, keys) {
+  return writeKeyIndex(env, username, keys);
+}
+
+async function agentEnsureGatewayKey(env, username) {
+  const stored = await env.KV.get(`agent:gk:${username}`);
+  if (stored) {
+    const hash = await sha256Hex(stored);
+    try {
+      const raw = await env.KV.get(`apikey:${hash}`);
+      const rec = raw ? JSON.parse(raw) : null;
+      if (rec && !rec.revoked && rec.username === username) return stored;
+    } catch {
+      // recreate below
+    }
+    await env.KV.delete(`agent:gk:${username}`);
+  }
+
+  const keys = await agentListKeys(env, username);
+  const activeCount = keys.filter((k) => !k.revoked).length;
+  if (activeCount >= 10) {
+    const err = new Error("Достигнут лимит активных ключей (10). Отзови один ключ в кабинете на api.703070.xyz.");
+    err.status = 429;
+    throw err;
+  }
+  const rawKey = `sk-703070-${randomToken(32)}`;
+  const hash = await sha256Hex(rawKey);
+  const meta = {
+    id: randomToken(8),
+    name: "703070-agent",
+    prefix: rawKey.slice(0, 18) + "…",
+    hash,
+    createdAt: Date.now(),
+    lastUsedAt: null,
+    revoked: false,
+  };
+  keys.unshift(meta);
+  await agentSaveKeys(env, username, keys);
+  await env.KV.put(
+    `apikey:${hash}`,
+    JSON.stringify({
+      username,
+      id: meta.id,
+      name: meta.name,
+      prefix: meta.prefix,
+      createdAt: meta.createdAt,
+      revoked: false,
+    })
+  );
+  await env.KV.put(`agent:gk:${username}`, rawKey);
+  return rawKey;
+}
+
+async function handleAgentKey(request, env) {
+  const auth = await agentAuth(request, env);
+  if (!auth) return error("Требуется вход в аккаунт агента.", 401, request);
+  try {
+    const key = await agentEnsureGatewayKey(env, auth.username);
+    return json({ ok: true, key, api_key: key, name: "703070-agent" }, 200, request);
+  } catch (err) {
+    return error(String(err?.message || err), err?.status || 500, request);
+  }
+}
+
+async function handleAgentMe(request, env) {
+  const auth = await agentAuth(request, env);
+  if (!auth) return error("Требуется вход.", 401, request);
+  return json(
+    { ok: true, user: { username: await agentDisplayUsername(env, auth.username) }, device: Boolean(auth.device) },
+    200,
+    request
+  );
+}
+
+async function handleAgentLogout(request, env) {
+  const auth = await agentAuth(request, env);
+  if (!auth) return json({ ok: true }, 200, request);
+  if (auth.device) {
+    await env.KV.delete(`agent:token:${auth.token}`).catch(() => {});
+    const stored = await env.KV.get(`agent:gk:${auth.username}`).catch(() => null);
+    if (stored) {
+      try {
+        const hash = await sha256Hex(stored);
+        const keys = await agentListKeys(env, auth.username);
+        const meta = keys.find((k) => k.hash === hash);
+        if (meta && !meta.revoked) {
+          meta.revoked = true;
+          await agentSaveKeys(env, auth.username, keys);
+          const raw = await env.KV.get(`apikey:${hash}`);
+          const rec = raw ? JSON.parse(raw) : {};
+          rec.revoked = true;
+          rec.username = auth.username;
+          rec.id = meta.id;
+          await env.KV.put(`apikey:${hash}`, JSON.stringify(rec));
+        }
+      } catch {
+        // best-effort revoke
+      }
+      await env.KV.delete(`agent:gk:${auth.username}`).catch(() => {});
+    }
+  }
+  return json({ ok: true }, 200, request);
+}
+
+function agentLandingHtml(code) {
+  const shown = agentDisplayCode(code);
+  return `<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>703070 agent — вход</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;600;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<style>
+  :root{--cream:#f6f1e7;--ink:#141310;--red:#e8442a;--line:#141310;--muted:#6d675c}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--cream);color:var(--ink);font-family:Manrope,system-ui,sans-serif;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:20px}
+  .card{width:min(460px,100%);background:#fffdf7;border:2px solid var(--line);box-shadow:8px 8px 0 var(--ink);padding:28px}
+  .eyebrow{font-family:"JetBrains Mono",monospace;font-size:11px;letter-spacing:.18em;text-transform:uppercase;color:var(--red);font-weight:700}
+  h1{margin:8px 0 6px;font-size:30px;line-height:1.1;font-weight:800}
+  p{color:var(--muted);line-height:1.5;margin:8px 0}
+  .code{font-family:"JetBrains Mono",monospace;font-size:26px;font-weight:700;letter-spacing:.12em;text-align:center;border:2px dashed var(--ink);padding:12px;margin:16px 0;background:var(--cream)}
+  label{display:block;font-size:13px;font-weight:600;margin:12px 0 4px}
+  input{width:100%;padding:12px;border:1.5px solid var(--line);background:#fff;font:inherit;font-size:15px}
+  input:focus{outline:3px solid var(--red);outline-offset:1px}
+  .tabs{display:flex;gap:0;margin:18px 0 4px;border:1.5px solid var(--line)}
+  .tabs button{flex:1;padding:10px;background:#fff;border:0;font:inherit;font-weight:700;cursor:pointer}
+  .tabs button.active{background:var(--ink);color:var(--cream)}
+  .btn{width:100%;padding:13px;margin-top:18px;background:var(--red);color:#fff;border:2px solid var(--line);font:inherit;font-weight:800;font-size:16px;cursor:pointer;box-shadow:4px 4px 0 var(--ink)}
+  .btn:active{transform:translate(2px,2px);box-shadow:2px 2px 0 var(--ink)}
+  .btn:disabled{opacity:.55;cursor:wait}
+  .err{display:none;margin-top:14px;padding:10px 12px;border:1.5px solid var(--red);color:#a11f0d;background:#fdeee9;font-size:14px}
+  .ok{display:none;margin-top:14px;padding:12px;border:2px solid var(--ink);background:#e9f5e3;font-weight:700}
+  .hint{font-size:13px;margin-top:16px}
+  code{font-family:"JetBrains Mono",monospace;background:var(--cream);padding:1px 5px;border:1px solid #ddd3bd}
+</style>
+</head>
+<body>
+<main class="card">
+  <div class="eyebrow">703070 · agent</div>
+  <h1>Вход в терминальный агент</h1>
+  <p>Подтверди код из терминала своим аккаунтом 703070:</p>
+  <div class="code" id="shown-code">${agentEscapeHtml(shown || "————-————")}</div>
+  <label for="code-input">Код (можно изменить)</label>
+  <input id="code-input" type="text" value="${agentEscapeHtml(shown)}" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABCD-EFGH">
+  <div class="tabs">
+    <button type="button" id="tab-login" class="active">Вход</button>
+    <button type="button" id="tab-register">Регистрация</button>
+  </div>
+  <label for="username">Логин</label>
+  <input id="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="3-24 символа: a-z, 0-9, _">
+  <label for="password">Пароль</label>
+  <input id="password" type="password" autocomplete="current-password" placeholder="минимум 6 символов">
+  <label for="confirm" id="confirm-wrap" style="display:none">Повтори пароль</label>
+  <input id="confirm" type="password" autocomplete="new-password" style="display:none">
+  <button class="btn" id="submit" type="button">Войти и подтвердить</button>
+  <div class="err" id="error"></div>
+  <div class="ok" id="done">Готово — можно возвращаться в терминал, агент войдёт сам.</div>
+  <p class="hint">После входа CLI получит токен устройства и ключ шлюза <code>sk-703070-…</code> автоматически. Код действует 10 минут.</p>
+</main>
+<script>
+(function(){
+  var token = localStorage.getItem('voicechat.auth.token') || '';
+  var mode = 'login';
+  function $(id){ return document.getElementById(id); }
+  function show(el, v){ el.style.display = v ? '' : 'none'; }
+  function fail(msg){ var e=$('error'); e.textContent=msg||''; e.style.display=msg?'block':'none'; }
+  async function api(path, opts){
+    opts = opts || {};
+    var headers = { 'Accept': 'application/json' };
+    if (opts.body !== undefined) headers['Content-Type'] = 'application/json';
+    if (token && opts.auth !== false) headers['Authorization'] = 'Bearer ' + token;
+    var resp = await fetch(path, { method: opts.method || 'GET', headers: headers, body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined });
+    var text = await resp.text();
+    var data = null;
+    try { data = text ? JSON.parse(text) : null; } catch(e) {}
+    if (!resp.ok) {
+      var msg = (data && (data.error && (data.error.message || data.error) || data.message)) || ('Ошибка ' + resp.status);
+      throw new Error(typeof msg === 'string' ? msg : JSON.stringify(msg));
+    }
+    return data || {};
+  }
+  function setMode(m){
+    mode = m === 'register' ? 'register' : 'login';
+    $('tab-login').classList.toggle('active', mode === 'login');
+    $('tab-register').classList.toggle('active', mode === 'register');
+    $('confirm-wrap').style.display = mode === 'register' ? '' : 'none';
+    $('confirm').style.display = mode === 'register' ? '' : 'none';
+    $('submit').textContent = mode === 'register' ? 'Создать аккаунт и подтвердить' : 'Войти и подтвердить';
+    fail('');
+  }
+  async function approve(){
+    var code = $('code-input').value.trim().toUpperCase();
+    if (!code) throw new Error('Введи код из терминала.');
+    await api('/api/agent/device/' + encodeURIComponent(code) + '/approve', { method: 'POST', body: {} });
+    $('done').style.display = 'block';
+  }
+  $('tab-login').addEventListener('click', function(){ setMode('login'); });
+  $('tab-register').addEventListener('click', function(){ setMode('register'); });
+  $('submit').addEventListener('click', async function(){
+    var btn = $('submit');
+    try {
+      fail('');
+      btn.disabled = true;
+      if (!token) {
+        var username = $('username').value.trim();
+        var password = $('password').value;
+        if (!/^[a-zA-Z0-9_]{3,24}$/.test(username)) throw new Error('Логин: от 3 до 24 символов (a-z, 0-9, _).');
+        if (password.length < 6) throw new Error('Пароль минимум 6 символов.');
+        if (mode === 'register' && password !== $('confirm').value) throw new Error('Пароли не совпадают.');
+        var data = await api(mode === 'register' ? '/api/register' : '/api/login', { method: 'POST', body: { username: username, password: password }, auth: false });
+        token = data.token;
+        localStorage.setItem('voicechat.auth.token', token);
+        $('password').value = '';
+        $('confirm').value = '';
+      }
+      await approve();
+    } catch(e) { fail(e.message); }
+    finally { btn.disabled = false; }
+  });
+  (async function init(){
+    if (!token) return;
+    try {
+      await api('/api/me');
+      var code = $('code-input').value.trim();
+      if (code) await approve();
+    } catch(e) {
+      token = '';
+      localStorage.removeItem('voicechat.auth.token');
+    }
+  })();
+})();
+</script>
+</body>
+</html>`;
+}
+
+function agentTextResponse(text, contentType) {
+  return new Response(text, {
+    status: 200,
+    headers: {
+      "Content-Type": contentType,
+      "Cache-Control": "public, max-age=300",
+      "X-Content-Type-Options": "nosniff",
+    },
+  });
+}
+
+// Returns a Response for agent routes, or null to fall through to existing routing.
+async function handleAgentRoute(request, env, url, path) {
+  const method = request.method;
+
+  if (path === "/agent" && method === "GET") {
+    return new Response(agentLandingHtml(url.searchParams.get("code") || ""), {
+      status: 200,
+      headers: {
+        "Content-Type": "text/html; charset=utf-8",
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
+        "Referrer-Policy": "no-referrer",
+      },
+    });
+  }
+  if ((path === "/agent/install.sh" || path === "/i") && method === "GET") {
+    return agentTextResponse(agentDecodeB64(AGENT_INSTALL_SH_B64), "text/x-shellscript; charset=utf-8");
+  }
+  if (path === "/agent/install.ps1" && method === "GET") {
+    return agentTextResponse(agentDecodeB64(AGENT_INSTALL_PS1_B64), "text/plain; charset=utf-8");
+  }
+  if (path === "/agent/install.cmd" && method === "GET") {
+    return agentTextResponse(agentDecodeB64(AGENT_INSTALL_CMD_B64), "text/plain; charset=utf-8");
+  }
+
+  if (path === "/api/agent/device" && method === "POST") return handleAgentDeviceStart(request, env);
+  if (path === "/api/agent/device/poll" && method === "POST") {
+    const body = (await readJson(request)) || {};
+    const code = body.code || body.device_code || body.user_code || "";
+    if (!code) return error("Укажи код устройства.", 400, request);
+    return handleAgentDevicePoll(request, env, code);
+  }
+  if (path === "/api/agent/me" && method === "GET") return handleAgentMe(request, env);
+  if (path === "/api/agent/logout" && method === "POST") return handleAgentLogout(request, env);
+  if (path === "/api/agent/key" && (method === "GET" || method === "POST")) return handleAgentKey(request, env);
+
+  const deviceMatch = path.match(/^\/api\/agent\/device\/([^/]+)(?:\/(poll|approve))?$/);
+  if (deviceMatch) {
+    let code = deviceMatch[1];
+    try { code = decodeURIComponent(code); } catch { /* keep raw */ }
+    const action = deviceMatch[2] || "";
+    if (method === "GET" && action === "") return handleAgentDeviceStatus(request, env, code);
+    if (method === "POST" && action === "approve") return handleAgentDeviceApprove(request, env, code);
+    if (method === "POST" && action === "poll") return handleAgentDevicePoll(request, env, code);
+    if (method === "POST" && action === "") return handleAgentDevicePoll(request, env, code);
+    return error("Method not allowed", 405, request);
+  }
+
+  if (path === "/agent" || path.startsWith("/api/agent/")) {
+    return error("Method not allowed", 405, request);
+  }
+  return null;
+}
+
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
@@ -2305,6 +2827,9 @@ export default {
           request
         );
       }
+
+      const agentResp = await handleAgentRoute(request, env, url, path);
+      if (agentResp) return agentResp;
 
       if (!path.startsWith('/api/')) {
         return error('Not found', 404, request);
